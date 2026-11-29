@@ -3,8 +3,19 @@
 
   var DEMO_STORAGE_KEY = 'deklarasi_kesihatan_demo_v1';
   var DEMO_SESSION_KEY = 'deklarasi_kesihatan_demo_session_v1';
+  var LOGIN_ATTEMPTS_KEY = 'mysihat_login_attempts_v1';
   var MIN_PASSWORD_LENGTH = 8;
-  var DEFAULT_INITIAL_PASSWORD = 'user@123';
+  // SHA-256 hex digest bagi kata laluan awal sekatan (disimpan secara sehala tanpa teks asal)
+  var BLOCKED_INITIAL_PASSWORD_HASHES = [
+    'dcb694aa0322f143ed970e275c807bf123bd5db4f73140b94ccc757f42dc8043'
+  ];
+  var MAX_LOGIN_ATTEMPTS_PER_ACCOUNT = 5;
+  var MAX_LOGIN_ATTEMPTS_GLOBAL = 12;
+  var LOGIN_ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
+  var BASE_LOCKOUT_SECONDS = 60;
+  var MAX_LOCKOUT_SECONDS = 900;
+  var demoSeedProvider = null;
+  var memoryAttemptStore = {};
 
   function getConfig() {
     if (typeof module !== 'undefined' && module.exports) {
@@ -139,125 +150,151 @@
     };
   }
 
-  function createSeedDemoData() {
-    var now = new Date().toISOString();
-    var adminId = 'demo-admin-001';
-    var staff1Id = 'demo-staff-001';
-    var staff2Id = 'demo-staff-002';
-    var staff3Id = 'demo-staff-003';
+  async function sha256Hex(value) {
+    var text = String(value || '');
+    if (typeof module !== 'undefined' && module.exports) {
+      var nodeCrypto = require('crypto');
+      return nodeCrypto.createHash('sha256').update(text, 'utf8').digest('hex');
+    }
+    if (root.crypto && root.crypto.subtle && typeof TextEncoder !== 'undefined') {
+      var bytes = new TextEncoder().encode(text);
+      var digest = await root.crypto.subtle.digest('SHA-256', bytes);
+      return Array.from(new Uint8Array(digest))
+        .map(function (b) { return b.toString(16).padStart(2, '0'); })
+        .join('');
+    }
+    return '';
+  }
 
-    var parser = getICParser();
-    var icAminah = parser.parseMalaysianIC('920418-12-5122');
-    var icHakim = parser.parseMalaysianIC('851103-10-5317');
+  async function isBlockedInitialPassword(password) {
+    var hash = await sha256Hex(password);
+    return Boolean(hash && BLOCKED_INITIAL_PASSWORD_HASHES.indexOf(hash) !== -1);
+  }
 
-    var demoDecls = [
-      {
-        id: 'decl-001',
-        user_id: staff1Id,
-        cycle_code: '2026',
-        full_name: 'Siti Aminah binti Rahman',
-        ic_number: icAminah.digits,
-        birth_date: icAminah.birthDateISO,
-        age: icAminah.age,
-        gender: icAminah.gender,
-        department: 'Unit Kewangan',
-        position: 'Pembantu Tadbir Kewangan',
-        grade: 'W1',
-        phone: '013-8824109',
-        health_status: 'Sihat',
-        conditions: [],
-        other_conditions: null,
-        medications: null,
-        emergency_contact: 'Rahman (Bapa) - 019-8812345',
-        notes: 'Tiada alahan ubat atau makanan.',
-        confirmed_accurate: true,
-        submitted_at: now,
-        updated_at: now
-      },
-      {
-        id: 'decl-002',
-        user_id: staff2Id,
-        cycle_code: '2026',
-        full_name: 'Muhammad Hakim bin Rosli',
-        ic_number: icHakim.digits,
-        birth_date: icHakim.birthDateISO,
-        age: icHakim.age,
-        gender: icHakim.gender,
-        department: 'Unit Operasi Teknikal',
-        position: 'Ketua Unit Operasi',
-        grade: 'J9',
-        phone: '012-7745120',
-        health_status: 'Dalam Pemantauan / Rawatan',
-        conditions: ['Asma / Lelah', 'Alahan (Ubat / Makanan / Persekitaran)'],
-        other_conditions: 'Alahan kepada makanan laut (udang/ketam).',
-        medications: 'Inhaler Salbutamol (bila perlu)',
-        emergency_contact: 'Nurul (Isteri) - 017-5548901',
-        notes: 'Sentiasa membawa inhaler bersama semasa aktiviti luar.',
-        confirmed_accurate: true,
-        submitted_at: now,
-        updated_at: now
+  function loadLoginAttemptStore() {
+    try {
+      if (root.localStorage) {
+        var raw = root.localStorage.getItem(LOGIN_ATTEMPTS_KEY);
+        if (raw) {
+          var parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') return parsed;
+        }
       }
-    ];
+    } catch (e) {
+
+    }
+    return memoryAttemptStore;
+  }
+
+  function saveLoginAttemptStore(store) {
+    memoryAttemptStore = store;
+    try {
+      if (root.localStorage) {
+        root.localStorage.setItem(LOGIN_ATTEMPTS_KEY, JSON.stringify(store));
+      }
+    } catch (e) {
+
+    }
+  }
+
+  function getFreshAttemptBucket(store, key, nowMs) {
+    var b = store[key];
+    if (!b || typeof b !== 'object') {
+      return { count: 0, windowStart: nowMs, lockedUntil: 0 };
+    }
+    if (b.lockedUntil && nowMs >= b.lockedUntil && (nowMs - b.windowStart > LOGIN_ATTEMPT_WINDOW_MS)) {
+      return { count: 0, windowStart: nowMs, lockedUntil: 0 };
+    }
+    if (!b.lockedUntil && (nowMs - (b.windowStart || 0) > LOGIN_ATTEMPT_WINDOW_MS)) {
+      return { count: 0, windowStart: nowMs, lockedUntil: 0 };
+    }
+    return {
+      count: Number(b.count) || 0,
+      windowStart: Number(b.windowStart) || nowMs,
+      lockedUntil: Number(b.lockedUntil) || 0
+    };
+  }
+
+  function getLoginLockStatus(identifier, nowOverride) {
+    var nowMs = typeof nowOverride === 'number' ? nowOverride : Date.now();
+    var store = loadLoginAttemptStore();
+    var cleanId = String(identifier || '').trim().toLowerCase();
+    var accountKey = cleanId ? 'id:' + cleanId : '';
+
+    var globalBucket = getFreshAttemptBucket(store, '__global__', nowMs);
+    var maxLockedUntil = globalBucket.lockedUntil > nowMs ? globalBucket.lockedUntil : 0;
+
+    var accBucket = accountKey ? getFreshAttemptBucket(store, accountKey, nowMs) : null;
+    if (accBucket && accBucket.lockedUntil > maxLockedUntil) {
+      maxLockedUntil = accBucket.lockedUntil;
+    }
+
+    var lockedSeconds = maxLockedUntil > nowMs ? Math.max(1, Math.ceil((maxLockedUntil - nowMs) / 1000)) : 0;
+    var remainingAttempts = accBucket
+      ? Math.max(0, MAX_LOGIN_ATTEMPTS_PER_ACCOUNT - accBucket.count)
+      : MAX_LOGIN_ATTEMPTS_PER_ACCOUNT;
 
     return {
-      users: [
-        {
-          id: adminId,
-          username: 'admin',
-          password: 'Admin@1234',
-          full_name: 'Pentadbir Sistem (Admin)',
-          department: 'Pentadbiran & Sumber Manusia',
-          position: 'Penolong Pegawai Tadbir',
-          grade: 'N5',
-          role: 'admin',
-          is_active: true,
-          must_change_password: false,
-          created_at: now,
-          updated_at: now
-        },
-        {
-          id: staff1Id,
-          username: 'aminah',
-          password: 'Staf@1234',
-          full_name: 'Siti Aminah binti Rahman',
-          department: 'Unit Kewangan',
-          position: 'Pembantu Tadbir Kewangan',
-          grade: 'W1',
-          role: 'staff',
-          is_active: true,
-          must_change_password: false,
-          created_at: now,
-          updated_at: now
-        },
-        {
-          id: staff2Id,
-          username: 'hakim',
-          password: 'Staf@1234',
-          full_name: 'Muhammad Hakim bin Rosli',
-          department: 'Unit Operasi Teknikal',
-          position: 'Ketua Unit Operasi',
-          grade: 'J9',
-          role: 'staff',
-          is_active: true,
-          must_change_password: false,
-          created_at: now,
-          updated_at: now
-        },
-        {
-          id: staff3Id,
-          username: 'farid',
-          password: 'Staf@1234',
-          full_name: 'Farid bin Tasim',
-          department: 'Seksyen Penawanan Data',
-          position: 'Penolong Juruukur',
-          grade: 'JA5',
-          role: 'staff',
-          is_active: true,
-          must_change_password: false,
-          created_at: now,
-          updated_at: now
-        }
-      ],
+      locked: lockedSeconds > 0,
+      lockedSeconds: lockedSeconds,
+      remainingAttempts: remainingAttempts
+    };
+  }
+
+  function recordFailedLoginAttempt(identifier, nowOverride) {
+    var nowMs = typeof nowOverride === 'number' ? nowOverride : Date.now();
+    var store = loadLoginAttemptStore();
+    var cleanId = String(identifier || '').trim().toLowerCase();
+    var lockedSeconds = 0;
+
+    if (cleanId) {
+      var accountKey = 'id:' + cleanId;
+      var accBucket = getFreshAttemptBucket(store, accountKey, nowMs);
+      accBucket.count += 1;
+      if (accBucket.count >= MAX_LOGIN_ATTEMPTS_PER_ACCOUNT) {
+        var excess = accBucket.count - MAX_LOGIN_ATTEMPTS_PER_ACCOUNT;
+        var accLockSec = Math.min(MAX_LOCKOUT_SECONDS, BASE_LOCKOUT_SECONDS * Math.pow(2, excess));
+        accBucket.lockedUntil = nowMs + accLockSec * 1000;
+        lockedSeconds = Math.max(lockedSeconds, accLockSec);
+      }
+      store[accountKey] = accBucket;
+    }
+
+    var globalBucket = getFreshAttemptBucket(store, '__global__', nowMs);
+    globalBucket.count += 1;
+    if (globalBucket.count >= MAX_LOGIN_ATTEMPTS_GLOBAL) {
+      var gExcess = globalBucket.count - MAX_LOGIN_ATTEMPTS_GLOBAL;
+      var gLockSec = Math.min(MAX_LOCKOUT_SECONDS, BASE_LOCKOUT_SECONDS * Math.pow(2, gExcess));
+      globalBucket.lockedUntil = nowMs + gLockSec * 1000;
+      lockedSeconds = Math.max(lockedSeconds, gLockSec);
+    }
+    store.__global__ = globalBucket;
+
+    saveLoginAttemptStore(store);
+    var accRemaining = cleanId
+      ? Math.max(0, MAX_LOGIN_ATTEMPTS_PER_ACCOUNT - store['id:' + cleanId].count)
+      : MAX_LOGIN_ATTEMPTS_PER_ACCOUNT;
+
+    return {
+      lockedSeconds: lockedSeconds,
+      remainingAttempts: accRemaining
+    };
+  }
+
+  function clearLoginAttempts(identifier) {
+    var store = loadLoginAttemptStore();
+    var cleanId = String(identifier || '').trim().toLowerCase();
+    if (cleanId) {
+      delete store['id:' + cleanId];
+    }
+    delete store.__global__;
+    saveLoginAttemptStore(store);
+  }
+
+  function createEmptyLocalDB() {
+    var now = new Date().toISOString();
+    return {
+      users: [],
       cycles: [
         {
           id: 'cycle-2026',
@@ -267,39 +304,33 @@
           started_at: now
         }
       ],
-      declarations: demoDecls,
-      declaration_history: demoDecls.map(function (d) {
-        return Object.assign({}, d, {
-          id: 'hist-' + d.id,
-          declaration_id: d.id,
-          recorded_at: d.updated_at || d.submitted_at
-        });
-      }),
-      announcements: [
-        {
-          id: 'ann-001',
-          title: 'Makluman Pengisian Rekod Kesihatan',
-          message: 'Semua kakitangan Bahagian Pemetaan Topografi Sabah dimohon menyemak maklumat jawatan dan melengkapkan pengisytiharan kesihatan terkini serta menukar kata laluan pada log masuk pertama.',
-          level: 'info',
-          is_active: true,
-          expires_at: null,
-          created_at: now,
-          updated_at: now
-        }
-      ]
+      declarations: [],
+      declaration_history: [],
+      announcements: []
     };
+  }
+
+  function buildInitialLocalDB() {
+    if (typeof demoSeedProvider === 'function') {
+      return demoSeedProvider();
+    }
+    return createEmptyLocalDB();
+  }
+
+  function setDemoSeedProvider(providerFn) {
+    demoSeedProvider = typeof providerFn === 'function' ? providerFn : null;
   }
 
   function loadDemoDB() {
     var raw = root.localStorage.getItem(DEMO_STORAGE_KEY);
     if (!raw) {
-      var seed = createSeedDemoData();
+      var seed = buildInitialLocalDB();
       root.localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(seed));
       return seed;
     }
     try {
       var db = JSON.parse(raw);
-      var defaults = createSeedDemoData();
+      var defaults = buildInitialLocalDB();
       if (!Array.isArray(db.announcements)) {
         db.announcements = defaults.announcements;
       }
@@ -331,7 +362,7 @@
       }
       return db;
     } catch (e) {
-      var reset = createSeedDemoData();
+      var reset = buildInitialLocalDB();
       root.localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(reset));
       return reset;
     }
@@ -438,26 +469,54 @@
       throw makeError('AUTH_EMPTY_PASS', 'Sila masukkan kata laluan.');
     }
 
+    var rawId = String(identifier || '').trim().toLowerCase();
+    if (!rawId) {
+      throw makeError('AUTH_EMPTY_ID', 'Sila masukkan ID Pengguna atau alamat e-mel.');
+    }
+    var rateKey = resolveAuthEmail(rawId);
+    var lockStatus = getLoginLockStatus(rateKey);
+    if (lockStatus.locked) {
+      throw makeError(
+        'AUTH_RATE_LIMITED',
+        'Terlalu banyak percubaan log masuk gagal. Sila cuba lagi dalam {seconds} saat.',
+        { seconds: lockStatus.lockedSeconds }
+      );
+    }
+
     if (!isSupabaseConfigured()) {
-      var cleanInput = String(identifier || '').trim().toLowerCase();
-      if (!cleanInput) throw makeError('AUTH_EMPTY_ID', 'Sila masukkan ID Pengguna atau alamat e-mel.');
       var cfg = getConfig();
       var domainSuffix = '@' + (cfg.AUTH_EMAIL_DOMAIN || 'jupem.gov.my').toLowerCase();
-      var cleanId = cleanInput.endsWith(domainSuffix)
-        ? cleanInput.slice(0, -domainSuffix.length)
-        : cleanInput;
+      var cleanId = rawId.endsWith(domainSuffix)
+        ? rawId.slice(0, -domainSuffix.length)
+        : rawId;
 
       var db = loadDemoDB();
       var user = db.users.find(function (u) {
         var uEmail = (u.email || resolveAuthEmail(u.username)).toLowerCase();
-        return u.username.toLowerCase() === cleanId || uEmail === cleanInput;
+        return u.username.toLowerCase() === cleanId || uEmail === rawId;
       });
       if (!user || user.password !== cleanPass) {
+        var failLocal = recordFailedLoginAttempt(rateKey);
+        if (failLocal.lockedSeconds > 0) {
+          throw makeError(
+            'AUTH_RATE_LIMITED',
+            'Terlalu banyak percubaan log masuk gagal. Sila cuba lagi dalam {seconds} saat.',
+            { seconds: failLocal.lockedSeconds }
+          );
+        }
+        if (failLocal.remainingAttempts > 0 && failLocal.remainingAttempts <= 2) {
+          throw makeError(
+            'AUTH_INVALID_REMAINING',
+            'ID Pengguna atau kata laluan tidak tepat. Baki {remaining} percubaan sebelum sekatan sementara.',
+            { remaining: failLocal.remainingAttempts }
+          );
+        }
         throw makeError('AUTH_INVALID', 'ID Pengguna atau kata laluan tidak tepat.');
       }
       if (!user.is_active) {
         throw makeError('AUTH_INACTIVE', 'Akaun anda telah dinyahaktifkan. Sila hubungi Pentadbir.');
       }
+      clearLoginAttempts(rateKey);
       root.localStorage.setItem(DEMO_SESSION_KEY, user.id);
       return {
         user: { id: user.id, email: user.email || resolveAuthEmail(user.username) },
@@ -466,13 +525,36 @@
     }
 
     var client = getSupabaseClient();
-    var email = resolveAuthEmail(identifier);
-    var authRes = await client.auth.signInWithPassword({ email: email, password: cleanPass });
+    var authRes = await client.auth.signInWithPassword({ email: rateKey, password: cleanPass });
     if (authRes.error) {
-      if (/invalid login credentials/i.test(authRes.error.message)) {
+      var errMsg = String(authRes.error.message || '');
+      if (authRes.error.status === 429 || /rate limit|too many requests/i.test(errMsg)) {
+        var failServerRate = recordFailedLoginAttempt(rateKey);
+        throw makeError(
+          'AUTH_RATE_LIMITED',
+          'Terlalu banyak percubaan log masuk gagal. Sila cuba lagi dalam {seconds} saat.',
+          { seconds: failServerRate.lockedSeconds || BASE_LOCKOUT_SECONDS }
+        );
+      }
+      if (/invalid login credentials/i.test(errMsg)) {
+        var failRemote = recordFailedLoginAttempt(rateKey);
+        if (failRemote.lockedSeconds > 0) {
+          throw makeError(
+            'AUTH_RATE_LIMITED',
+            'Terlalu banyak percubaan log masuk gagal. Sila cuba lagi dalam {seconds} saat.',
+            { seconds: failRemote.lockedSeconds }
+          );
+        }
+        if (failRemote.remainingAttempts > 0 && failRemote.remainingAttempts <= 2) {
+          throw makeError(
+            'AUTH_INVALID_REMAINING',
+            'ID Pengguna atau kata laluan tidak tepat. Baki {remaining} percubaan sebelum sekatan sementara.',
+            { remaining: failRemote.remainingAttempts }
+          );
+        }
         throw makeError('AUTH_INVALID', 'ID Pengguna atau kata laluan tidak tepat.');
       }
-      throw new Error(authRes.error.message || 'Log masuk gagal.');
+      throw new Error(errMsg || 'Log masuk gagal.');
     }
 
     var authUser = authRes.data.user;
@@ -492,6 +574,7 @@
       throw makeError('AUTH_INACTIVE', 'Akaun anda telah dinyahaktifkan oleh Pentadbir.');
     }
 
+    clearLoginAttempts(rateKey);
     return { user: authUser, profile: profileRes.data };
   }
 
@@ -508,7 +591,7 @@
     if (!newPassword || newPassword.length < MIN_PASSWORD_LENGTH) {
       throw makeError('PASSWORD_TOO_SHORT', 'Kata laluan baharu mestilah sekurang-kurangnya 8 aksara.');
     }
-    if (String(newPassword) === DEFAULT_INITIAL_PASSWORD) {
+    if (await isBlockedInitialPassword(newPassword)) {
       throw makeError('PASSWORD_CANNOT_BE_DEFAULT', 'Sila pilih kata laluan baharu yang berbeza daripada kata laluan awal.');
     }
     if (!isSupabaseConfigured()) {
@@ -916,27 +999,30 @@
       return sanitizeProfile(newUser);
     }
 
+    var userData = await invokeAdminEdgeAction({
+      action: 'create_user',
+      username: username,
+      email: email,
+      password: password,
+      full_name: fullName,
+      department: department,
+      position: position,
+      grade: grade,
+      role: role,
+      email_domain: cfg.AUTH_EMAIL_DOMAIN || 'jupem.gov.my'
+    }, 'Gagal mencipta akaun kakitangan.');
+    return userData && userData.user ? userData.user : userData;
+  }
+
+  async function invokeAdminEdgeAction(payload, fallbackErrorMsg) {
+    var cfg = getConfig();
     var client = getSupabaseClient();
     var fnName = cfg.ADMIN_EDGE_FUNCTION || 'admin-users';
-    var res = await client.functions.invoke(fnName, {
-      body: {
-        action: 'create_user',
-        username: username,
-        email: email,
-        password: password,
-        full_name: fullName,
-        department: department,
-        position: position,
-        grade: grade,
-        role: role,
-        email_domain: cfg.AUTH_EMAIL_DOMAIN || 'jupem.gov.my'
-      }
-    });
-
+    var res = await client.functions.invoke(fnName, { body: payload });
     if (res.error) {
-      throw await extractEdgeFunctionError(res.error, 'Gagal mencipta akaun kakitangan.');
+      throw await extractEdgeFunctionError(res.error, fallbackErrorMsg);
     }
-    return res.data && res.data.user ? res.data.user : res.data;
+    return res.data;
   }
 
   async function adminUpdateUser(input, currentAdminId) {
@@ -979,24 +1065,16 @@
       return sanitizeProfile(user);
     }
 
-    var cfg = getConfig();
-    var client = getSupabaseClient();
-    var res = await client.functions.invoke(cfg.ADMIN_EDGE_FUNCTION || 'admin-users', {
-      body: {
-        action: 'update_user',
-        user_id: userId,
-        full_name: fullName,
-        department: department,
-        position: position,
-        grade: grade,
-        role: role
-      }
-    });
-
-    if (res.error) {
-      throw await extractEdgeFunctionError(res.error, 'Gagal mengemas kini maklumat kakitangan.');
-    }
-    return res.data && res.data.user ? res.data.user : res.data;
+    var updatedData = await invokeAdminEdgeAction({
+      action: 'update_user',
+      user_id: userId,
+      full_name: fullName,
+      department: department,
+      position: position,
+      grade: grade,
+      role: role
+    }, 'Gagal mengemas kini maklumat kakitangan.');
+    return updatedData && updatedData.user ? updatedData.user : updatedData;
   }
 
   async function adminResetPassword(userId, newPassword) {
@@ -1014,19 +1092,11 @@
       return true;
     }
 
-    var cfg = getConfig();
-    var client = getSupabaseClient();
-    var res = await client.functions.invoke(cfg.ADMIN_EDGE_FUNCTION || 'admin-users', {
-      body: {
-        action: 'reset_password',
-        user_id: userId,
-        new_password: newPassword
-      }
-    });
-
-    if (res.error) {
-      throw await extractEdgeFunctionError(res.error, 'Gagal menetapkan semula kata laluan.');
-    }
+    await invokeAdminEdgeAction({
+      action: 'reset_password',
+      user_id: userId,
+      new_password: newPassword
+    }, 'Gagal menetapkan semula kata laluan.');
     return true;
   }
 
@@ -1044,19 +1114,11 @@
       return true;
     }
 
-    var cfg = getConfig();
-    var client = getSupabaseClient();
-    var res = await client.functions.invoke(cfg.ADMIN_EDGE_FUNCTION || 'admin-users', {
-      body: {
-        action: 'toggle_active',
-        user_id: userId,
-        is_active: Boolean(isActive)
-      }
-    });
-
-    if (res.error) {
-      throw await extractEdgeFunctionError(res.error, 'Gagal mengemas kini status akaun.');
-    }
+    await invokeAdminEdgeAction({
+      action: 'toggle_active',
+      user_id: userId,
+      is_active: Boolean(isActive)
+    }, 'Gagal mengemas kini status akaun.');
     return true;
   }
 
@@ -1072,44 +1134,39 @@
       return true;
     }
 
-    var cfg = getConfig();
-    var client = getSupabaseClient();
-    var res = await client.functions.invoke(cfg.ADMIN_EDGE_FUNCTION || 'admin-users', {
-      body: {
-        action: 'delete_user',
-        user_id: userId
-      }
-    });
-
-    if (res.error) {
-      throw await extractEdgeFunctionError(res.error, 'Gagal memadam akaun kakitangan.');
-    }
+    await invokeAdminEdgeAction({
+      action: 'delete_user',
+      user_id: userId
+    }, 'Gagal memadam akaun kakitangan.');
     return true;
   }
 
   async function adminDeleteDeclaration(declarationId) {
+    var cleanId = String(declarationId || '').trim();
+    if (!cleanId) {
+      throw makeError('DECL_ID_REQUIRED', 'ID rekod deklarasi diperlukan.');
+    }
     if (!isSupabaseConfigured()) {
       var db = loadDemoDB();
-      db.declarations = db.declarations.filter(function (d) { return d.id !== declarationId; });
+      db.declarations = db.declarations.filter(function (d) { return d.id !== cleanId; });
       saveDemoDB(db);
       return true;
     }
 
-    var client = getSupabaseClient();
-    var res = await client
-      .from('health_declarations')
-      .delete()
-      .eq('id', declarationId);
-
-    if (res.error) throw new Error(res.error.message || 'Gagal memadam rekod deklarasi.');
+    await invokeAdminEdgeAction({
+      action: 'delete_declaration',
+      declaration_id: cleanId
+    }, 'Gagal memadam rekod deklarasi.');
     return true;
   }
 
   function resetDemoData() {
     if (isSupabaseConfigured()) return;
-    var seed = createSeedDemoData();
+    var seed = buildInitialLocalDB();
     root.localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(seed));
     root.localStorage.removeItem(DEMO_SESSION_KEY);
+    root.localStorage.removeItem(LOGIN_ATTEMPTS_KEY);
+    memoryAttemptStore = {};
   }
 
   function isMissingAnnouncementsTable(err) {
@@ -1315,6 +1372,8 @@
     adminCreateAnnouncement: adminCreateAnnouncement,
     adminToggleAnnouncement: adminToggleAnnouncement,
     adminDeleteAnnouncement: adminDeleteAnnouncement,
+    setDemoSeedProvider: setDemoSeedProvider,
+    getLoginLockStatus: getLoginLockStatus,
     resetDemoData: resetDemoData
   };
 

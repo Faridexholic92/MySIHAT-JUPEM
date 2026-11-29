@@ -482,12 +482,10 @@
   }
 
   function initStaticUI() {
-    var isDemo = !root.AppStore.isSupabaseConfigured();
-    if (isDemo) {
-      $('demo-banner').classList.remove('hidden');
-      $('demo-quick-login').classList.remove('hidden');
-    } else {
+    if ($('demo-banner')) {
       $('demo-banner').classList.add('hidden');
+    }
+    if ($('demo-quick-login')) {
       $('demo-quick-login').classList.add('hidden');
     }
 
@@ -1508,28 +1506,6 @@
         input.type = isPass ? 'text' : 'password';
         btn.textContent = isPass ? t('hidePw') : t('showPw');
       });
-    });
-
-    document.querySelectorAll('.demo-fill-btn').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        $('login-username').value = btn.dataset.user || '';
-        $('login-password').value = btn.dataset.pass || '';
-        setAlert('login-error', '');
-      });
-    });
-
-    $('btn-reset-demo').addEventListener('click', function () {
-      if (!root.confirm(t('confirmResetDemo'))) return;
-      root.AppStore.resetDemoData();
-      state.session = null;
-      state.myDeclaration = null;
-      state.myHistory = [];
-      state.cycles = [];
-      state.activeCycleCode = '2026';
-      state.selectedAdminCycleCode = '2026';
-      state.adminRecords = [];
-      showToast(t('demoResetToast'), 'success');
-      switchView('login');
     });
 
     $('login-form').addEventListener('submit', async function (e) {

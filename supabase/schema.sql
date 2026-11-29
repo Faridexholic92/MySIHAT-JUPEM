@@ -272,7 +272,9 @@ create policy "profiles_update_admin_only"
 
 -- Polisi Jadual HEALTH_DECLARATIONS:
 -- Staf hanya boleh lihat, isi dan kemaskini deklarasi MILIK SENDIRI sahaja.
--- Admin boleh lihat semua deklarasi dan padam jika perlu.
+-- Pemadaman rekod deklarasi oleh Pentadbir diarahkan melalui Edge Function "admin-users"
+-- (tindakan: delete_declaration) menggunakan service_role selepas semakan JWT & peranan admin,
+-- maka tiada polisi DELETE dibenarkan secara terus daripada klien PostgREST.
 drop policy if exists "health_select_own_or_admin" on public.health_declarations;
 create policy "health_select_own_or_admin"
   on public.health_declarations
@@ -296,11 +298,6 @@ create policy "health_update_own"
   with check (auth.uid() = user_id and public.is_active_user());
 
 drop policy if exists "health_delete_admin_only" on public.health_declarations;
-create policy "health_delete_admin_only"
-  on public.health_declarations
-  for delete
-  to authenticated
-  using (public.is_admin());
 
 -- 7. RPC Selamat untuk melengkapkan penukaran kata laluan log masuk pertama
 create or replace function public.complete_first_password_change()
@@ -433,3 +430,42 @@ create policy "announcements_delete_admin"
   for delete
   to authenticated
   using (public.is_admin());
+
+-- ============================================================================
+-- 9. DOKUMENTASI AUDIT POLISI RLS MENYELURUH (SEMAKAN KESELAMATAN)
+-- ============================================================================
+-- Semua 5 jadual mempunyai RLS diaktifkan (ENABLE ROW LEVEL SECURITY).
+-- Klien tanpa log masuk (anon) tidak boleh membaca mana-mana data peribadi.
+--
+-- Ringkasan Kebenaran Mengikut Jadual:
+-- 1. public.profiles
+--    - anon          : Tiada akses (SELECT/INSERT/UPDATE/DELETE disekat)
+--    - staff         : SELECT baris milik sendiri sahaja (auth.uid() = id); tiada INSERT/UPDATE/DELETE
+--    - admin         : SELECT & UPDATE semua profil (role = 'admin' dan is_active = true)
+--    - service_role  : Penjanaan/padam pengguna melalui Edge Function "admin-users"
+--
+-- 2. public.declaration_cycles
+--    - anon          : Tiada akses
+--    - staff         : SELECT kitaran untuk paparan borang/sejarah (tiada tulis)
+--    - admin         : Urus penuh (ALL) + RPC SECURITY DEFINER start_new_declaration_cycle
+--
+-- 3. public.health_declarations
+--    - anon          : Tiada akses
+--    - staff         : SELECT/INSERT/UPDATE rekod milik sendiri sahaja apabila is_active_user() = true; DELETE disekat
+--    - admin         : SELECT semua rekod; DELETE diarahkan melalui Edge Function "admin-users" (service_role)
+--    - service_role  : DELETE melalui Edge Function "admin-users" (tindakan: delete_declaration)
+--
+-- 4. public.health_declaration_history
+--    - anon          : Tiada akses
+--    - staff         : SELECT arkib milik sendiri sahaja apabila is_active_user() = true
+--    - admin         : SELECT semua arkib
+--    - tulis/padam   : Hanya trigger SECURITY DEFINER (log_health_declaration_history); klien disekat penuh
+--
+-- 5. public.announcements
+--    - anon & staff  : SELECT hanya pengumuman aktif (is_active = true dan belum tamat tempoh)
+--    - admin         : INSERT/UPDATE/DELETE penuh (is_admin())
+--
+-- Kawalan Tambahan:
+-- - Peranan pengguna dalam trigger handle_new_user() dibaca daripada raw_app_meta_data sahaja.
+-- - Pendaftaran awam (Allow new users to sign up) wajib dimatikan di Supabase Auth.
+-- ============================================================================

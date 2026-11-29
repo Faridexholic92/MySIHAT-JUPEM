@@ -372,7 +372,7 @@
 
       modalForcePwTitle: 'Tukar Kata Laluan Wajib (Log Masuk Pertama)',
       forcePwBanner: 'Demi keselamatan akaun anda, sila tukar kata laluan awal kepada kata laluan baharu sebelum meneruskan ke portal.',
-      forcePwRulesHint: 'Minimum 8 aksara dan tidak dibenarkan menggunakan kata laluan lalai (user@123).',
+      forcePwRulesHint: 'Minimum 8 aksara dan tidak dibenarkan menggunakan kata laluan awal yang diberikan oleh pentadbir.',
       forcePwSaveBtn: 'Simpan & Teruskan',
       forcePwUpdatedToast: 'Kata laluan baharu berjaya disimpan. Selamat datang!',
 
@@ -742,7 +742,7 @@
 
       modalForcePwTitle: 'Mandatory First-Login Password Change',
       forcePwBanner: 'For account security, please replace your initial password with a personal password before entering the portal.',
-      forcePwRulesHint: 'Minimum 8 characters and cannot reuse the default initial password (user@123).',
+      forcePwRulesHint: 'Minimum 8 characters and cannot reuse the initial password issued by the administrator.',
       forcePwSaveBtn: 'Save & Enter Portal',
       forcePwUpdatedToast: 'New password saved. Welcome to the portal!',
 
@@ -854,6 +854,14 @@
       ms: 'ID Pengguna atau kata laluan tidak tepat.',
       en: 'Invalid User ID or password.'
     },
+    AUTH_INVALID_REMAINING: {
+      ms: 'ID Pengguna atau kata laluan tidak tepat. Baki {remaining} percubaan sebelum sekatan sementara.',
+      en: 'Invalid User ID or password. {remaining} attempt(s) remaining before temporary lockout.'
+    },
+    AUTH_RATE_LIMITED: {
+      ms: 'Terlalu banyak percubaan log masuk gagal. Sila cuba lagi dalam {seconds} saat.',
+      en: 'Too many failed sign-in attempts. Please try again in {seconds} seconds.'
+    },
     AUTH_INACTIVE: {
       ms: 'Akaun anda telah dinyahaktifkan. Sila hubungi Pentadbir.',
       en: 'Your account has been deactivated. Please contact the Administrator.'
@@ -917,6 +925,10 @@
     CANNOT_DELETE_SELF: {
       ms: 'Anda tidak boleh memadamkan akaun anda sendiri.',
       en: 'You cannot delete your own account.'
+    },
+    DECL_ID_REQUIRED: {
+      ms: 'ID rekod deklarasi diperlukan.',
+      en: 'Declaration record ID is required.'
     },
     EDGE_FUNCTION_UNAVAILABLE: {
       ms: 'Fungsi pelayan "admin-users" belum dipasang atau tidak dapat dihubungi. Sila pasang fungsi tersebut di Supabase, atau tambah pengguna secara terus di Supabase Dashboard > Authentication > Users.',

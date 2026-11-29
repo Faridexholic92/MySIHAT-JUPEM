@@ -8,6 +8,9 @@ const CSVExport = require('../js/csv-export.js');
 const AppStore = require('../js/store.js');
 const AppConfig = require('../js/config.js');
 const AppI18n = require('../js/i18n.js');
+const DemoSeed = require('./demo-seed.js');
+
+AppStore.setDemoSeedProvider(DemoSeed.createSeedDemoData);
 
 test('ICParser mengira umur, tarikh lahir, jantina & negeri dengan tepat (1990-an)', () => {
   const refDate = new Date(2026, 10, 26); // 26 Nov 2026
@@ -417,6 +420,81 @@ test('Ciri baharu v3: gred SSPA, sunting profil kakitangan, kitaran berkala, ark
     AppConfig.SUPABASE_ANON_KEY = origKey;
     delete globalThis.localStorage;
   }
+});
+
+test('Keselamatan semakan: had percubaan log masuk (lockout), tiada benih demo/kata laluan lalai dalam fail produksi, dan pemadaman melalui Edge Function', async () => {
+  const fs = require('fs');
+  const path = require('path');
+
+  // 1. Pastikan fail produksi tidak mengandungi nilai kata laluan lalai teks biasa atau data demo IC/telefon
+  const prodFiles = ['index.html', 'js/store.js', 'js/app.js', 'js/i18n.js', 'js/config.js'];
+  for (const rel of prodFiles) {
+    const content = fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
+    assert.equal(content.includes('DEFAULT_INITIAL_PASSWORD'), false, `${rel} tidak sepatutnya mengandungi DEFAULT_INITIAL_PASSWORD`);
+    assert.equal(content.includes('user@123'), false, `${rel} tidak sepatutnya mendedahkan user@123`);
+    assert.equal(content.includes('920418-12-5122'), false, `${rel} tidak sepatutnya membundel nombor IC demo`);
+    assert.equal(content.includes('013-8824109'), false, `${rel} tidak sepatutnya membundel nombor telefon demo`);
+  }
+
+  // 2. Pastikan had percubaan log masuk menyekat percubaan ke-5 (AUTH_RATE_LIMITED) dan diset semula selepas berjaya
+  const origUrl = AppConfig.SUPABASE_URL;
+  const origKey = AppConfig.SUPABASE_ANON_KEY;
+  AppConfig.SUPABASE_URL = '';
+  AppConfig.SUPABASE_ANON_KEY = '';
+
+  const storeMap = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (storeMap.has(k) ? storeMap.get(k) : null),
+    setItem: (k, v) => storeMap.set(k, String(v)),
+    removeItem: (k) => storeMap.delete(k)
+  };
+
+  try {
+    AppStore.resetDemoData();
+
+    for (let i = 1; i <= 4; i++) {
+      await assert.rejects(() => AppStore.signIn('aminah', 'Salah123!'), (err) => {
+        assert.ok(err.code === 'AUTH_INVALID' || err.code === 'AUTH_INVALID_REMAINING');
+        return true;
+      });
+    }
+
+    // Percubaan ke-5 mencetuskan sekatan sementara
+    await assert.rejects(() => AppStore.signIn('aminah', 'Salah123!'), (err) => {
+      assert.equal(err.code, 'AUTH_RATE_LIMITED');
+      return true;
+    });
+
+    // Walaupun kata laluan betul diberi semasa tempoh kunci, akses tetap disekat
+    await assert.rejects(() => AppStore.signIn('aminah', 'Staf@1234'), (err) => {
+      assert.equal(err.code, 'AUTH_RATE_LIMITED');
+      return true;
+    });
+
+    const lockInfo = AppStore.getLoginLockStatus('aminah@jupem.gov.my');
+    assert.equal(lockInfo.locked, true);
+    assert.ok(lockInfo.lockedSeconds > 0);
+
+    // Apabila tempoh kunci tamat (reset manual untuk ujian), log masuk berjaya akan menetapkan semula kaunter
+    AppStore.resetDemoData();
+    const ok = await AppStore.signIn('aminah', 'Staf@1234');
+    assert.equal(ok.profile.username, 'aminah');
+    assert.equal(AppStore.getLoginLockStatus('aminah@jupem.gov.my').locked, false);
+  } finally {
+    AppConfig.SUPABASE_URL = origUrl;
+    AppConfig.SUPABASE_ANON_KEY = origKey;
+    delete globalThis.localStorage;
+  }
+
+  // 3. Pastikan adminDeleteDeclaration menyekat ID kosong dan memanggil Edge Function (bukan delete jadual terus)
+  await assert.rejects(() => AppStore.adminDeleteDeclaration(''), (err) => {
+    assert.equal(err.code, 'DECL_ID_REQUIRED');
+    return true;
+  });
+
+  const storeSrc = fs.readFileSync(path.join(__dirname, '..', 'js/store.js'), 'utf8');
+  assert.equal(/\.from\(['"]health_declarations['"]\)\s*\.delete\(/.test(storeSrc), false);
+  assert.ok(storeSrc.includes("action: 'delete_declaration'"));
 });
 
 

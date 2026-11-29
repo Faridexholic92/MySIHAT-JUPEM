@@ -6,6 +6,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 const ALLOWED_ORIGINS = new Set([
   'https://mysihatjupem.dpdns.org',
+  'https://www.mysihatjupem.dpdns.org',
   'https://mysihat-jupem.pages.dev'
 ]);
 
@@ -307,6 +308,40 @@ Deno.serve(async (req) => {
       }
 
       return jsonResponse(req, { user: updatedProfile }, 200);
+    }
+
+    if (action === 'delete_declaration') {
+      const declarationId = String(body.declaration_id || '').trim();
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(declarationId)) {
+        return jsonResponse(req, { error: 'ID rekod deklarasi tidak sah.' }, 400);
+      }
+
+      const { data: existingDecl, error: fetchErr } = await supabaseAdmin
+        .from('health_declarations')
+        .select('id, user_id, cycle_code')
+        .eq('id', declarationId)
+        .maybeSingle();
+
+      if (fetchErr) {
+        return jsonResponse(req, { error: fetchErr.message }, 400);
+      }
+      if (!existingDecl) {
+        return jsonResponse(req, { error: 'Rekod deklarasi tidak ditemui.' }, 404);
+      }
+
+      const { error: delDeclErr } = await supabaseAdmin
+        .from('health_declarations')
+        .delete()
+        .eq('id', declarationId);
+
+      if (delDeclErr) {
+        return jsonResponse(req, { error: delDeclErr.message }, 400);
+      }
+
+      return jsonResponse(req, {
+        success: true,
+        deleted_id: declarationId
+      }, 200);
     }
 
     return jsonResponse(req, { error: 'Tindakan tidak dikenali.' }, 400);

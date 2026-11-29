@@ -1949,13 +1949,16 @@ body:has(#demo-banner:not(.hidden)):has(#announcement-ticker:not(.hidden)) .admi
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
-  mask-image: linear-gradient(90deg, transparent, #000 18px, #000 calc(100% - 18px), transparent);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%);
 }
 
 .ticker-track {
   display: inline-block;
   padding-left: 100%;
+  padding-right: 36px;
   white-space: nowrap;
+  will-change: transform;
   animation: tickerScroll 26s linear infinite;
 }
 
@@ -2259,6 +2262,42 @@ body:has(#demo-banner:not(.hidden)):has(#announcement-ticker:not(.hidden)) .admi
   }
   .admin-main {
     padding: 16px 12px 36px;
+  }
+  .ticker-inner {
+    padding: 8px 12px;
+    gap: 6px 10px;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  .ticker-badge {
+    order: 1;
+  }
+  .ticker-read-btn {
+    order: 2;
+  }
+  .ticker-viewport {
+    order: 3;
+    flex: 1 0 100%;
+    width: 100%;
+    overflow: hidden;
+    white-space: normal;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  .ticker-track,
+  .ticker-track.ticker-slow,
+  .ticker-track.ticker-fast {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    padding-left: 0;
+    padding-right: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    line-height: 1.4;
+    animation: none;
   }
 }
 
