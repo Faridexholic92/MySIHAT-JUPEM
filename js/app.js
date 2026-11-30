@@ -100,7 +100,8 @@
     if (!s || s === '-') return '-';
     return s
       .replace(/^Cawangan\s+/i, '')
-      .replace(/^Seksyen\s+/i, '');
+      .replace(/^Seksyen\s+/i, '')
+      .replace(/^Pejabat\s+Topografi\s+/i, '');
   }
 
   function showToast(message, type) {
@@ -872,7 +873,6 @@
 
     sections
       .filter(function (s) { return s.name !== '-'; })
-      .slice(0, 6)
       .forEach(function (s) {
         pillsHtml +=
           '<button type="button" class="sec-pill' + (activeSection === s.name ? ' active' : '') + '" data-section-pill="' + escapeHtml(s.name) + '">' +

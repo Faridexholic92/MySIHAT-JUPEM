@@ -497,4 +497,15 @@ test('Keselamatan semakan: had percubaan log masuk (lockout), tiada benih demo/k
   assert.ok(storeSrc.includes("action: 'delete_declaration'"));
 });
 
+test('Cadangan seksyen UI merangkumi 3 Pejabat Topografi Wilayah Sabah & tiada had 6 pil seksyen', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const appJs = fs.readFileSync(path.join(__dirname, '..', 'js/app.js'), 'utf8');
 
+  assert.ok(html.includes('<option value="Pejabat Topografi Wilayah Kota Kinabalu"></option>'));
+  assert.ok(html.includes('<option value="Pejabat Topografi Wilayah Sandakan"></option>'));
+  assert.ok(html.includes('<option value="Pejabat Topografi Wilayah Tawau"></option>'));
+  assert.ok(appJs.includes(".replace(/^Pejabat\\s+Topografi\\s+/i, '')"));
+  assert.equal(appJs.includes('.slice(0, 6)'), false);
+});
