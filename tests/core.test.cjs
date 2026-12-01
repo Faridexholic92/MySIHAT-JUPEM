@@ -8,6 +8,7 @@ const CSVExport = require('../js/csv-export.js');
 const AppStore = require('../js/store.js');
 const AppConfig = require('../js/config.js');
 const AppI18n = require('../js/i18n.js');
+const ReportAnalytics = require('../js/report-analytics.js');
 const DemoSeed = require('./demo-seed.js');
 
 AppStore.setDemoSeedProvider(DemoSeed.createSeedDemoData);
@@ -508,4 +509,146 @@ test('Cadangan seksyen UI merangkumi 3 Pejabat Topografi Wilayah Sabah & tiada h
   assert.ok(html.includes('<option value="Pejabat Topografi Wilayah Tawau"></option>'));
   assert.ok(appJs.includes(".replace(/^Pejabat\\s+Topografi\\s+/i, '')"));
   assert.equal(appJs.includes('.slice(0, 6)'), false);
+});
+
+test('ReportAnalytics mengira umur, jantina, sakit vs sihat dan mengecualikan Pejabat Wilayah dalam eksport graf + jadual', () => {
+  const sampleRecords = [
+    {
+      profile: { id: '1', username: 'ali', email: 'ali@jupem.gov.my' },
+      display_name: 'Ali',
+      department: 'Seksyen Penawanan Data',
+      position: 'Penolong Juruukur',
+      grade: 'JA5',
+      has_declared: true,
+      live_age: 27,
+      gender: 'Lelaki',
+      health_status: 'Sihat',
+      conditions: [],
+      declaration: { id: 'd1', ic_number: '990101125111', submitted_at: '2026-11-30T08:00:00Z' }
+    },
+    {
+      profile: { id: '2', username: 'siti', email: 'siti@jupem.gov.my' },
+      display_name: 'Siti <script>',
+      department: 'Seksyen Pangkalan Data Topografi',
+      position: 'Penolong Juruukur',
+      grade: 'JA6',
+      has_declared: true,
+      live_age: 35,
+      gender: 'Perempuan',
+      health_status: 'Mempunyai Masalah Kesihatan',
+      conditions: ['Darah Tinggi (Hipertensi)'],
+      declaration: { id: 'd2', ic_number: '910202125112', submitted_at: '2026-11-30T08:00:00Z' }
+    },
+    {
+      profile: { id: '3', username: 'budi', email: 'budi@jupem.gov.my' },
+      display_name: 'Budi',
+      department: 'Cawangan Pentadbiran Dan Kewangan',
+      position: 'Pembantu Tadbir',
+      grade: 'N5',
+      has_declared: true,
+      live_age: 46,
+      gender: 'Lelaki',
+      health_status: 'Dalam Pemantauan / Rawatan',
+      conditions: ['Kencing Manis (Diabetes)'],
+      declaration: { id: 'd3', ic_number: '800303125113', submitted_at: '2026-11-30T08:00:00Z' }
+    },
+    {
+      profile: { id: '4', username: 'zina', email: 'zina@jupem.gov.my' },
+      display_name: 'Zina',
+      department: 'Bahagian Pemetaan Topografi Sabah',
+      position: 'Pengarah Ukur Bahagian',
+      grade: 'J12',
+      has_declared: false,
+      live_age: null,
+      gender: '-',
+      health_status: 'Belum Mengisi',
+      conditions: [],
+      declaration: null
+    },
+    {
+      profile: { id: '5', username: 'hazman.jauhar', email: 'hazman.jauhar@jupem.gov.my' },
+      display_name: 'Hazman Wilayah',
+      department: 'Pejabat Topografi Wilayah Kota Kinabalu',
+      position: 'Penolong Pengarah Ukur',
+      grade: 'J9',
+      has_declared: true,
+      live_age: 52,
+      gender: 'Lelaki',
+      health_status: 'Mempunyai Masalah Kesihatan',
+      conditions: ['Asma / Lelah'],
+      declaration: { id: 'd5', ic_number: '740404125115', submitted_at: '2026-11-30T08:00:00Z' }
+    },
+    {
+      profile: { id: '6', username: 'kcwong', email: 'kcwong@jupem.gov.my' },
+      display_name: 'Wong Wilayah',
+      department: 'Pejabat Topografi Wilayah Tawau',
+      position: 'Penolong Pengarah Ukur',
+      grade: 'J9',
+      has_declared: true,
+      live_age: 44,
+      gender: 'Lelaki',
+      health_status: 'Sihat',
+      conditions: [],
+      declaration: { id: 'd6', ic_number: '820505125117', submitted_at: '2026-11-30T08:00:00Z' }
+    }
+  ];
+
+  // 1. Lalai: Pejabat Topografi Wilayah dikecualikan (4 HQ sahaja, 2 wilayah dikecualikan)
+  const hqSummary = ReportAnalytics.buildExecutiveSummary(sampleRecords, { excludeRegionalOffices: true, lang: 'ms' });
+  assert.equal(hqSummary.total, 4);
+  assert.equal(hqSummary.excludedRegionalCount, 2);
+  assert.equal(hqSummary.healthy, 1);
+  assert.equal(hqSummary.sick, 2);
+  assert.equal(hqSummary.sickCondition, 1);
+  assert.equal(hqSummary.sickMonitoring, 1);
+  assert.equal(hqSummary.pending, 1);
+  assert.equal(hqSummary.ageStats.knownAgeCount, 3);
+  assert.equal(hqSummary.ageStats.minAge, 27);
+  assert.equal(hqSummary.ageStats.maxAge, 46);
+  assert.equal(hqSummary.ageStats.avgAge, 36);
+
+  const male = hqSummary.genderGroups.find((g) => g.key === 'Lelaki');
+  const female = hqSummary.genderGroups.find((g) => g.key === 'Perempuan');
+  assert.equal(male.total, 2);
+  assert.equal(male.healthy, 1);
+  assert.equal(male.sick, 1);
+  assert.equal(female.total, 1);
+  assert.equal(female.sick, 1);
+
+  assert.equal(hqSummary.conditionGroups.some((c) => c.name === 'Asma / Lelah'), false);
+  assert.equal(hqSummary.conditionGroups.length, 2);
+
+  // 2. HTML laporan untuk DOM mesti ada SVG graf, tiada inline style/script (selaras CSP), dan escape XSS
+  const domHtml = ReportAnalytics.buildExecutiveReportHTML(hqSummary, { cycleCode: '2026', includeAppendix: true });
+  assert.ok(domHtml.includes('<svg class="report-svg-donut"'));
+  assert.ok(domHtml.includes('<svg class="report-svg-chart"'));
+  assert.equal(domHtml.includes('style="'), false);
+  assert.equal(domHtml.includes('<script>alert'), false);
+  assert.ok(domHtml.includes('Siti &lt;script&gt;'));
+  assert.equal(domHtml.includes('Wilayah Kota Kinabalu'), false);
+
+  // 3. Laporan HTML kendiri & Excel Multi-Helaian
+  const standaloneHtml = ReportAnalytics.buildStandaloneReportHTML(hqSummary, { cycleCode: '2026' });
+  assert.ok(standaloneHtml.startsWith('<!DOCTYPE html>'));
+  assert.ok(standaloneHtml.includes('Mengecualikan 2 rekod daripada Pejabat Topografi Wilayah'));
+
+  const headers20 = AppI18n.t('exportHeaders', null, 'ms');
+  const staffRows = hqSummary.scopedRecords.map((r, i) => [
+    i + 1, r.display_name, r.profile.username, r.profile.email, r.department, r.position, r.grade,
+    r.declaration ? r.declaration.ic_number : '-', '-', r.live_age || '-', r.gender, '-', '-', r.health_status, '-', '-', '-', '-', '-', '-'
+  ]);
+  const sheets = ReportAnalytics.buildExecutiveExcelSheets(hqSummary, headers20, staffRows, { cycleCode: '2026' });
+  assert.equal(sheets.length, 2);
+  const workbookXml = CSVExport.buildWorkbookXML(sheets);
+  assert.ok(workbookXml.includes('ss:Name="Ringkasan &amp; Graf"'));
+  assert.ok(workbookXml.includes('ss:Name="Pengisytiharan Kesihatan"') || workbookXml.includes('ss:Name="Senarai Kakitangan"'));
+  assert.ok(workbookXml.includes('Taburan Umur Kakitangan'));
+  assert.ok(workbookXml.includes('Taburan Jantina Kakitangan'));
+  assert.ok(workbookXml.includes('████████'));
+
+  // 4. Semak buildExportRows dalam app.js mengandungi 20 kolum termasuk grade
+  const fs = require('fs');
+  const path = require('path');
+  const appSrc = fs.readFileSync(path.join(__dirname, '..', 'js/app.js'), 'utf8');
+  assert.ok(appSrc.includes("r.grade || '-',"));
 });

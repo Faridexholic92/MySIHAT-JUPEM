@@ -36,28 +36,81 @@
       .replace(/'/g, '&apos;');
   }
 
-  function buildExcelXML(sheetName, headers, rows) {
-    var safeSheet = escapeXML(sheetName || 'Deklarasi Kesihatan').slice(0, 31);
-    var headerCells = headers
-      .map(function (h) {
-        return '<Cell ss:StyleID="header"><Data ss:Type="String">' + escapeXML(h) + '</Data></Cell>';
-      })
-      .join('');
+  function sanitizeSheetName(name, fallbackIndex) {
+    var clean = String(name || '')
+      .replace(/[\[\]:*?/\\]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!clean) clean = 'Helaian ' + (fallbackIndex + 1);
+    return escapeXML(clean.slice(0, 31));
+  }
 
-    var bodyRows = rows
-      .map(function (row) {
-        var cells = row
-          .map(function (cell) {
-            var isNumericAge = typeof cell === 'number' && Number.isFinite(cell);
-            if (isNumericAge) {
-              return '<Cell><Data ss:Type="Number">' + cell + '</Data></Cell>';
-            }
-            return '<Cell><Data ss:Type="String">' + escapeXML(cell) + '</Data></Cell>';
-          })
-          .join('');
-        return '<Row>' + cells + '</Row>';
-      })
-      .join('');
+  function renderXMLCell(cellSpec, defaultStyleId) {
+    var value = cellSpec;
+    var styleId = defaultStyleId || '';
+    if (cellSpec && typeof cellSpec === 'object' && !Array.isArray(cellSpec) && ('value' in cellSpec)) {
+      value = cellSpec.value;
+      styleId = cellSpec.styleId || styleId;
+    }
+    var styleAttr = styleId ? ' ss:StyleID="' + escapeXML(styleId) + '"' : '';
+    var isNumeric = typeof value === 'number' && Number.isFinite(value);
+    if (isNumeric) {
+      return '<Cell' + styleAttr + '><Data ss:Type="Number">' + value + '</Data></Cell>';
+    }
+    return '<Cell' + styleAttr + '><Data ss:Type="String">' + escapeXML(value) + '</Data></Cell>';
+  }
+
+  function renderWorksheetXML(sheet, idx) {
+    var safeSheet = sanitizeSheetName(sheet && sheet.name, idx);
+    var colXml = '';
+    if (sheet && Array.isArray(sheet.columnWidths)) {
+      colXml = sheet.columnWidths
+        .map(function (w) {
+          var widthNum = Number(w);
+          return Number.isFinite(widthNum) && widthNum > 0
+            ? '<Column ss:AutoFitWidth="0" ss:Width="' + widthNum + '"/>'
+            : '<Column/>';
+        })
+        .join('');
+    }
+
+    var rowXmlParts = [];
+    if (sheet && Array.isArray(sheet.headers) && sheet.headers.length > 0) {
+      rowXmlParts.push(
+        '<Row>' +
+        sheet.headers.map(function (h) { return renderXMLCell(h, 'header'); }).join('') +
+        '</Row>'
+      );
+    }
+
+    var rows = (sheet && Array.isArray(sheet.rows)) ? sheet.rows : [];
+    for (var i = 0; i < rows.length; i += 1) {
+      var row = rows[i];
+      var cells = Array.isArray(row) ? row : (row && Array.isArray(row.cells) ? row.cells : []);
+      var rowStyle = !Array.isArray(row) && row && row.styleId ? row.styleId : '';
+      rowXmlParts.push(
+        '<Row>' +
+        cells.map(function (c) { return renderXMLCell(c, rowStyle); }).join('') +
+        '</Row>'
+      );
+    }
+
+    return (
+      ' <Worksheet ss:Name="' + safeSheet + '">\n' +
+      '  <Table>\n' +
+      (colXml ? '   ' + colXml + '\n' : '') +
+      '   ' + rowXmlParts.join('\n   ') + '\n' +
+      '  </Table>\n' +
+      ' </Worksheet>'
+    );
+  }
+
+  function buildWorkbookXML(sheets) {
+    var list = Array.isArray(sheets) && sheets.length > 0
+      ? sheets
+      : [{ name: 'Deklarasi Kesihatan', headers: [], rows: [] }];
+
+    var worksheetsXml = list.map(renderWorksheetXML).join('\n');
 
     return (
       '<?xml version="1.0" encoding="UTF-8"?>\n' +
@@ -69,15 +122,38 @@
       '   <Font ss:Bold="1" ss:Color="#FFFFFF"/>\n' +
       '   <Interior ss:Color="#0F766E" ss:Pattern="Solid"/>\n' +
       '  </Style>\n' +
+      '  <Style ss:ID="title">\n' +
+      '   <Font ss:Bold="1" ss:Size="13" ss:Color="#005CB9"/>\n' +
+      '  </Style>\n' +
+      '  <Style ss:ID="meta">\n' +
+      '   <Font ss:Italic="1" ss:Color="#475569"/>\n' +
+      '  </Style>\n' +
+      '  <Style ss:ID="section">\n' +
+      '   <Font ss:Bold="1" ss:Size="11" ss:Color="#005CB9"/>\n' +
+      '   <Interior ss:Color="#EFF6FF" ss:Pattern="Solid"/>\n' +
+      '  </Style>\n' +
+      '  <Style ss:ID="subtotal">\n' +
+      '   <Font ss:Bold="1" ss:Color="#991B1B"/>\n' +
+      '   <Interior ss:Color="#FEF2F2" ss:Pattern="Solid"/>\n' +
+      '  </Style>\n' +
+      '  <Style ss:ID="total">\n' +
+      '   <Font ss:Bold="1" ss:Color="#0F172A"/>\n' +
+      '   <Interior ss:Color="#E2E8F0" ss:Pattern="Solid"/>\n' +
+      '  </Style>\n' +
       ' </Styles>\n' +
-      ' <Worksheet ss:Name="' + safeSheet + '">\n' +
-      '  <Table>\n' +
-      '   <Row>' + headerCells + '</Row>\n' +
-      '   ' + bodyRows + '\n' +
-      '  </Table>\n' +
-      ' </Worksheet>\n' +
+      worksheetsXml + '\n' +
       '</Workbook>'
     );
+  }
+
+  function buildExcelXML(sheetName, headers, rows) {
+    return buildWorkbookXML([
+      {
+        name: sheetName || 'Deklarasi Kesihatan',
+        headers: headers || [],
+        rows: rows || []
+      }
+    ]);
   }
 
   function triggerDownload(filename, content, mimeType) {
@@ -99,6 +175,7 @@
     sanitizeSpreadsheetCell: sanitizeSpreadsheetCell,
     escapeCSVCell: escapeCSVCell,
     buildCSV: buildCSV,
+    buildWorkbookXML: buildWorkbookXML,
     buildExcelXML: buildExcelXML,
     triggerDownload: triggerDownload
   };

@@ -398,6 +398,10 @@
         if (state.detailModalUserId && !$('modal-detail').classList.contains('hidden')) {
           showDeclarationDetailModal(state.detailModalUserId);
         }
+        if ($('modal-executive-report') && !$('modal-executive-report').classList.contains('hidden')) {
+          populateReportSectionFilter();
+          renderExecutiveReportModal();
+        }
       }
     }
   }
@@ -1453,11 +1457,8 @@
       .catch(function () {});
   }
 
-  function buildExportDataset() {
-    var rows = getFilteredDeclarations();
-    var headers = t('exportHeaders');
-
-    var dataRows = rows.map(function (r, idx) {
+  function buildExportRows(records) {
+    return (records || []).map(function (r, idx) {
       var d = r.declaration;
       var translatedConds = r.conditions.map(function (c) {
         return root.AppI18n.translateCondition(c);
@@ -1469,6 +1470,7 @@
         r.profile.email || '-',
         r.department,
         r.position || '-',
+        r.grade || '-',
         d ? r.formatted_ic : '-',
         d ? formatISODate(r.birth_date) : '-',
         d && r.live_age !== null ? Number(r.live_age) : '-',
@@ -1484,8 +1486,104 @@
         d ? formatDateTime(d.updated_at || d.submitted_at) : '-'
       ];
     });
+  }
 
-    return { headers: headers, rows: dataRows };
+  function buildExportDataset() {
+    var rows = getFilteredDeclarations();
+    return { headers: t('exportHeaders'), rows: buildExportRows(rows) };
+  }
+
+  function buildExecutiveReportContext(excludeRegional, section, includeAppendix) {
+    var lang = root.AppI18n.getLanguage();
+    var summary = root.ReportAnalytics.buildExecutiveSummary(state.adminRecords, {
+      excludeRegionalOffices: excludeRegional,
+      section: section || 'ALL',
+      lang: lang
+    });
+    var opts = {
+      cycleCode: state.selectedAdminCycleCode || state.activeCycleCode || '2026',
+      generatedAt: new Date().toISOString(),
+      includeAppendix: Boolean(includeAppendix),
+      staffSheetName: t('exportSheetName'),
+      translateStatus: function (s) { return root.AppI18n.translateStatus(s); },
+      translateGender: function (g) { return root.AppI18n.translateGender(g); },
+      translateCondition: function (c) { return root.AppI18n.translateCondition(c); },
+      formatDateTime: formatDateTime
+    };
+    return { summary: summary, opts: opts };
+  }
+
+  function populateReportSectionFilter() {
+    var sel = $('rep-section-filter');
+    var exclEl = $('rep-exclude-regional');
+    if (!sel) return;
+    var excludeReg = exclEl ? exclEl.checked : true;
+    var currentVal = sel.value || 'ALL';
+    var seen = {};
+    var names = [];
+
+    (state.adminRecords || []).forEach(function (r) {
+      var dept = (r.department && r.department !== '-' ? r.department : '').trim();
+      if (!dept || seen[dept]) return;
+      if (excludeReg && root.ReportAnalytics.isRegionalOffice(dept)) return;
+      seen[dept] = true;
+      names.push(dept);
+    });
+    names.sort(function (a, b) { return a.localeCompare(b); });
+
+    sel.innerHTML =
+      '<option value="ALL">' + escapeHtml(t('repAllSectionsOpt')) + '</option>' +
+      names.map(function (name) {
+        return '<option value="' + escapeHtml(name) + '">' + escapeHtml(name) + '</option>';
+      }).join('');
+
+    sel.value = currentVal !== 'ALL' && seen[currentVal] ? currentVal : 'ALL';
+  }
+
+  function renderExecutiveReportModal() {
+    var sheetEl = $('executive-report-sheet');
+    if (!sheetEl || !root.ReportAnalytics) return;
+    var exclEl = $('rep-exclude-regional');
+    var appEl = $('rep-include-appendix');
+    var secEl = $('rep-section-filter');
+    var excludeReg = exclEl ? exclEl.checked : true;
+    var includeApp = appEl ? appEl.checked : false;
+    var section = secEl ? (secEl.value || 'ALL') : 'ALL';
+
+    var ctx = buildExecutiveReportContext(excludeReg, section, includeApp);
+    sheetEl.innerHTML = root.ReportAnalytics.buildExecutiveReportHTML(ctx.summary, ctx.opts);
+  }
+
+  function openExecutiveReportModal() {
+    var exclEl = $('rep-exclude-regional');
+    var secEl = $('rep-section-filter');
+    var tableSection = ($('admin-filter-section') && $('admin-filter-section').value) || 'ALL';
+    if (exclEl) exclEl.checked = true;
+    populateReportSectionFilter();
+    if (secEl) {
+      var canUseTableSec = tableSection !== 'ALL' && !root.ReportAnalytics.isRegionalOffice(tableSection);
+      secEl.value = canUseTableSec ? tableSection : 'ALL';
+    }
+    renderExecutiveReportModal();
+    openModal('modal-executive-report');
+  }
+
+  function downloadExecutiveExcelWorkbook(summary, opts) {
+    if (!summary || summary.total === 0) {
+      showToast(t('noExportRowsToast'), 'error');
+      return;
+    }
+    var staffHeaders = t('exportHeaders');
+    var staffRows = buildExportRows(summary.scopedRecords);
+    var sheets = root.ReportAnalytics.buildExecutiveExcelSheets(summary, staffHeaders, staffRows, opts);
+    var xml = root.CSVExport.buildWorkbookXML(sheets);
+    var dateStamp = new Date().toISOString().slice(0, 10);
+    root.CSVExport.triggerDownload(
+      'laporan-kesihatan-jupem-sabah-' + dateStamp + '.xls',
+      xml,
+      'application/vnd.ms-excel;charset=utf-8;'
+    );
+    showToast(summary.excludeRegional && summary.excludedRegionalCount > 0 ? t('excelNoRegionalToast') : t('excelDownloadedToast'), 'success');
   }
 
   function bindEvents() {
@@ -1853,22 +1951,83 @@
     });
 
     $('btn-export-excel').addEventListener('click', function () {
-      var ds = buildExportDataset();
-      if (ds.rows.length === 0) {
-        showToast(t('noExportRowsToast'), 'error');
-        return;
-      }
-      var xml = root.CSVExport.buildExcelXML(t('exportSheetName'), ds.headers, ds.rows);
-      var dateStamp = new Date().toISOString().slice(0, 10);
-      root.CSVExport.triggerDownload(
-        'pengisytiharan-kesihatan-kakitangan-' + dateStamp + '.xls',
-        xml,
-        'application/vnd.ms-excel;charset=utf-8;'
-      );
-      showToast(t('excelDownloadedToast'), 'success');
+      var activeSec = ($('admin-filter-section') && $('admin-filter-section').value) || 'ALL';
+      var isRegionalSelected = activeSec !== 'ALL' && root.ReportAnalytics.isRegionalOffice(activeSec);
+      var ctx = buildExecutiveReportContext(!isRegionalSelected, activeSec, false);
+      downloadExecutiveExcelWorkbook(ctx.summary, ctx.opts);
     });
 
+    if ($('btn-open-report')) {
+      $('btn-open-report').addEventListener('click', openExecutiveReportModal);
+    }
+    if ($('btn-open-report-toolbar')) {
+      $('btn-open-report-toolbar').addEventListener('click', openExecutiveReportModal);
+    }
+    if ($('rep-exclude-regional')) {
+      $('rep-exclude-regional').addEventListener('change', function () {
+        populateReportSectionFilter();
+        renderExecutiveReportModal();
+      });
+    }
+    if ($('rep-include-appendix')) {
+      $('rep-include-appendix').addEventListener('change', renderExecutiveReportModal);
+    }
+    if ($('rep-section-filter')) {
+      $('rep-section-filter').addEventListener('change', renderExecutiveReportModal);
+    }
+    if ($('btn-rep-export-excel')) {
+      $('btn-rep-export-excel').addEventListener('click', function () {
+        var exclEl = $('rep-exclude-regional');
+        var secEl = $('rep-section-filter');
+        var ctx = buildExecutiveReportContext(
+          exclEl ? exclEl.checked : true,
+          secEl ? (secEl.value || 'ALL') : 'ALL',
+          false
+        );
+        downloadExecutiveExcelWorkbook(ctx.summary, ctx.opts);
+      });
+    }
+    if ($('btn-rep-download-html')) {
+      $('btn-rep-download-html').addEventListener('click', function () {
+        var exclEl = $('rep-exclude-regional');
+        var appEl = $('rep-include-appendix');
+        var secEl = $('rep-section-filter');
+        var ctx = buildExecutiveReportContext(
+          exclEl ? exclEl.checked : true,
+          secEl ? (secEl.value || 'ALL') : 'ALL',
+          appEl ? appEl.checked : false
+        );
+        if (ctx.summary.total === 0) {
+          showToast(t('noExportRowsToast'), 'error');
+          return;
+        }
+        var htmlDoc = root.ReportAnalytics.buildStandaloneReportHTML(ctx.summary, ctx.opts);
+        var dateStamp = new Date().toISOString().slice(0, 10);
+        root.CSVExport.triggerDownload(
+          'laporan-graf-kesihatan-jupem-sabah-' + dateStamp + '.html',
+          htmlDoc,
+          'text/html;charset=utf-8;'
+        );
+        showToast(t('reportHtmlDownloadedToast'), 'success');
+      });
+    }
+    if ($('btn-rep-print-pdf')) {
+      $('btn-rep-print-pdf').addEventListener('click', function () {
+        document.body.classList.add('printing-executive-report');
+        root.print();
+        setTimeout(function () {
+          document.body.classList.remove('printing-executive-report');
+        }, 1200);
+      });
+    }
+    if (root.addEventListener) {
+      root.addEventListener('afterprint', function () {
+        document.body.classList.remove('printing-executive-report');
+      });
+    }
+
     $('btn-print-report').addEventListener('click', function () {
+      document.body.classList.remove('printing-executive-report');
       updatePrintReportMeta(getFilteredDeclarations().length);
       root.print();
     });
