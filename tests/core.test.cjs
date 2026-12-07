@@ -749,4 +749,21 @@ test('ReportAnalytics.buildBalancedGroups membahagi kakitangan HQ kepada 6 kumpu
   const html = ReportAnalytics.buildStandaloneGroupsHTML(res, { cycleCode: '2026' });
   assert.ok(html.includes('Kumpulan 6'));
   assert.equal(html.includes('Wilayah Tawau'), false);
+
+  // Semak pertukaran manual antara dua ahli (cth: hq-0 dengan ahli lain di kumpulan berbeza)
+  const grp1First = res.groups[0].members[0];
+  const grp2First = res.groups[1].members[0];
+  const swapped = ReportAnalytics.buildBalancedGroups(dataset, {
+    groupCount: 6,
+    excludeRegionalOffices: true,
+    manualMoves: {
+      [grp1First.profile.id]: 2,
+      [grp2First.profile.id]: 1
+    },
+    lang: 'ms'
+  });
+  assert.ok(swapped.groups[1].members.some((m) => m.profile.id === grp1First.profile.id));
+  assert.ok(swapped.groups[0].members.some((m) => m.profile.id === grp2First.profile.id));
+  assert.equal(swapped.groups[0].total, res.groups[0].total);
+  assert.equal(swapped.groups[1].total, res.groups[1].total);
 });

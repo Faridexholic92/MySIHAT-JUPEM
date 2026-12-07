@@ -1202,6 +1202,41 @@
       });
     }
 
+    function addMemberToGroupStats(grp, m) {
+      var cls = classifyHealthStatus(m);
+      var ageVal = m.live_age !== null && m.live_age !== undefined && m.live_age !== '' ? Number(m.live_age) : NaN;
+      var hasAge = Number.isFinite(ageVal);
+      var ageBracket = getAgeBracketKey(hasAge ? ageVal : null);
+      var gKey = m.gender === 'Lelaki' || m.gender === 'Perempuan' ? m.gender : 'unknown';
+      var dept = String((m.department && m.department !== '-' ? m.department : '') || '-').trim() || '-';
+      var conds = Array.isArray(m.conditions) ? m.conditions : [];
+
+      grp.total += 1;
+      grp.genderCounts[gKey] = (grp.genderCounts[gKey] || 0) + 1;
+      if (gKey === 'Lelaki') grp.male += 1;
+      else if (gKey === 'Perempuan') grp.female += 1;
+      else grp.genderUnknown += 1;
+
+      if (cls === 'healthy') grp.healthy += 1;
+      else if (cls === 'sick_condition') { grp.sick += 1; grp.sickCondition += 1; }
+      else if (cls === 'sick_monitoring') { grp.sick += 1; grp.sickMonitoring += 1; }
+      else grp.pending += 1;
+
+      if (hasAge) {
+        grp.ageSum += ageVal;
+        grp.knownAgeCount += 1;
+        if (grp.minAge === null || ageVal < grp.minAge) grp.minAge = ageVal;
+        if (grp.maxAge === null || ageVal > grp.maxAge) grp.maxAge = ageVal;
+        grp.ageBracketCounts[ageBracket] = (grp.ageBracketCounts[ageBracket] || 0) + 1;
+      }
+
+      grp.deptCounts[dept] = (grp.deptCounts[dept] || 0) + 1;
+      conds.forEach(function (c) {
+        var clean = String(c || '').trim();
+        if (clean) grp.conditionCounts[clean] = (grp.conditionCounts[clean] || 0) + 1;
+      });
+    }
+
     sortedCandidates.forEach(function (r) {
       var cls = classifyHealthStatus(r);
       var ageVal = r.live_age !== null && r.live_age !== undefined && r.live_age !== '' ? Number(r.live_age) : NaN;
@@ -1257,38 +1292,60 @@
       }
 
       bestGroup.members.push(r);
-      bestGroup.total += 1;
-      bestGroup.genderCounts[gKey] = (bestGroup.genderCounts[gKey] || 0) + 1;
-      if (gKey === 'Lelaki') bestGroup.male += 1;
-      else if (gKey === 'Perempuan') bestGroup.female += 1;
-      else bestGroup.genderUnknown += 1;
-
-      if (cls === 'healthy') bestGroup.healthy += 1;
-      else if (cls === 'sick_condition') { bestGroup.sick += 1; bestGroup.sickCondition += 1; }
-      else if (cls === 'sick_monitoring') { bestGroup.sick += 1; bestGroup.sickMonitoring += 1; }
-      else bestGroup.pending += 1;
-
-      if (hasAge) {
-        bestGroup.ageSum += ageVal;
-        bestGroup.knownAgeCount += 1;
-        if (bestGroup.minAge === null || ageVal < bestGroup.minAge) bestGroup.minAge = ageVal;
-        if (bestGroup.maxAge === null || ageVal > bestGroup.maxAge) bestGroup.maxAge = ageVal;
-        bestGroup.ageBracketCounts[ageBracket] = (bestGroup.ageBracketCounts[ageBracket] || 0) + 1;
-      }
-
-      bestGroup.deptCounts[dept] = (bestGroup.deptCounts[dept] || 0) + 1;
-      conds.forEach(function (c) {
-        var clean = String(c || '').trim();
-        if (clean) bestGroup.conditionCounts[clean] = (bestGroup.conditionCounts[clean] || 0) + 1;
-      });
+      addMemberToGroupStats(bestGroup, r);
     });
 
-    groups.forEach(function (grp) {
-      grp.avgAge = grp.knownAgeCount > 0 ? Math.round((grp.ageSum / grp.knownAgeCount) * 10) / 10 : null;
-      grp.members.sort(function (a, b) {
-        return String(a.display_name || '').localeCompare(String(b.display_name || ''));
+    function recomputeGroupStats(list) {
+      list.forEach(function (grp) {
+        grp.total = 0;
+        grp.male = 0;
+        grp.female = 0;
+        grp.genderUnknown = 0;
+        grp.healthy = 0;
+        grp.sick = 0;
+        grp.sickCondition = 0;
+        grp.sickMonitoring = 0;
+        grp.pending = 0;
+        grp.ageSum = 0;
+        grp.knownAgeCount = 0;
+        grp.minAge = null;
+        grp.maxAge = null;
+        grp.avgAge = null;
+        grp.genderCounts = { Lelaki: 0, Perempuan: 0, unknown: 0 };
+        grp.ageBracketCounts = {};
+        grp.deptCounts = {};
+        grp.conditionCounts = {};
+
+        grp.members.forEach(function (m) {
+          addMemberToGroupStats(grp, m);
+        });
+
+        grp.avgAge = grp.knownAgeCount > 0 ? Math.round((grp.ageSum / grp.knownAgeCount) * 10) / 10 : null;
+        grp.members.sort(function (a, b) {
+          return String(a.display_name || '').localeCompare(String(b.display_name || ''));
+        });
       });
-    });
+    }
+
+    var manualMoves = opts.manualMoves && typeof opts.manualMoves === 'object' ? opts.manualMoves : null;
+    if (manualMoves) {
+      groups.forEach(function (grp) {
+        var remaining = [];
+        grp.members.forEach(function (m) {
+          var uid = (m.profile && m.profile.id) || '';
+          var uname = (m.profile && m.profile.username) || '';
+          var targetIdx = parseInt(manualMoves[uid] || manualMoves[uname], 10);
+          if (targetIdx >= 1 && targetIdx <= groupCount && targetIdx !== grp.index) {
+            groups[targetIdx - 1].members.push(m);
+          } else {
+            remaining.push(m);
+          }
+        });
+        grp.members = remaining;
+      });
+    }
+
+    recomputeGroupStats(groups);
 
     return {
       lang: lang,

@@ -2749,6 +2749,38 @@ body:has(#demo-banner:not(.hidden)):has(#announcement-ticker:not(.hidden)) .admi
   flex-wrap: wrap;
 }
 
+.groups-swap-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+}
+
+.groups-swap-label {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.groups-swap-arrow {
+  font-weight: 800;
+  color: var(--jupem-blue);
+}
+
+.group-move-select {
+  padding: 2px 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #ffffff;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text);
+  cursor: pointer;
+}
+
 .card-subhead {
   padding: 14px 18px 8px;
   border-bottom: 1px solid var(--border);

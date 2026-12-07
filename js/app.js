@@ -18,6 +18,7 @@
   var RING_CIRCUMFERENCE = 113.1;
   var DONUT_CIRCUMFERENCE = 276.46;
   var ADMIN_WHATSAPP_NUMBER = '60168681143';
+  var GROUP_MOVES_STORAGE_KEY = 'mysihat_group_moves_v1';
 
   var state = {
     session: null,
@@ -36,8 +37,32 @@
     lastCreatedCredentials: '',
     lastValidICDigits: '',
     detailModalUserId: null,
-    groupSeed: 0
+    groupSeed: 0,
+    groupManualMoves: loadGroupManualMoves()
   };
+
+  function loadGroupManualMoves() {
+    try {
+      var raw = root.localStorage && root.localStorage.getItem(GROUP_MOVES_STORAGE_KEY);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch (e) {
+
+    }
+    return {};
+  }
+
+  function saveGroupManualMoves(moves) {
+    try {
+      if (root.localStorage) {
+        root.localStorage.setItem(GROUP_MOVES_STORAGE_KEY, JSON.stringify(moves || {}));
+      }
+    } catch (e) {
+
+    }
+  }
 
   function $(id) {
     return document.getElementById(id);
@@ -1583,6 +1608,7 @@
       excludeRegionalOffices: exclEl ? exclEl.checked : true,
       onlyDeclared: onlyDeclEl ? onlyDeclEl.checked : false,
       seed: state.groupSeed || 0,
+      manualMoves: state.groupManualMoves || {},
       lang: root.AppI18n.getLanguage()
     });
   }
@@ -1662,12 +1688,17 @@
         var ageGender = d && r.live_age !== null
           ? r.live_age + ' / ' + root.AppI18n.translateGender(r.gender)
           : '-';
+        var memberId = (r.profile && r.profile.id) || (r.profile && r.profile.username) || '';
+        var moveOpts = res.groups.map(function (optGrp) {
+          return '<option value="' + optGrp.index + '"' + (optGrp.index === g.index ? ' selected' : '') + '>K' + optGrp.index + '</option>';
+        }).join('');
         return (
           '<tr>' +
           '<td class="num">' + (idx + 1) + '</td>' +
           '<td><div class="cell-main">' + escapeHtml(r.display_name) + '</div><div class="cell-sub">' + escapeHtml(root.ReportAnalytics.shortDepartmentLabel(r.department)) + '</div></td>' +
           '<td>' + escapeHtml(ageGender) + '</td>' +
           '<td>' + statusBadgeHTML(r.health_status) + (conds.length > 0 ? '<div class="cell-sub">' + escapeHtml(conds.join('; ')) + '</div>' : '') + '</td>' +
+          '<td class="no-print"><select class="group-move-select" data-move-userid="' + escapeHtml(memberId) + '" aria-label="' + escapeHtml(r.display_name) + '">' + moveOpts + '</select></td>' +
           '</tr>'
         );
       }).join('');
@@ -1691,11 +1722,43 @@
         '<th>' + escapeHtml(t('thStaff')) + '</th>' +
         '<th>' + escapeHtml(t('thAgeGender')) + '</th>' +
         '<th>' + escapeHtml(t('thHealthStatus')) + '</th>' +
+        '<th class="no-print">' + escapeHtml(t('thMoveGroup')) + '</th>' +
         '</tr></thead><tbody>' + membersHtml + '</tbody></table>' +
         '</div>' +
         '</div>'
       );
     }).join('');
+
+    var swapA = $('groups-swap-a');
+    var swapB = $('groups-swap-b');
+    var resetBtn = $('btn-groups-reset-moves');
+    if (swapA && swapB) {
+      var prevA = swapA.value;
+      var prevB = swapB.value;
+      var allChoices = [];
+      res.groups.forEach(function (g) {
+        g.members.forEach(function (m) {
+          var id = (m.profile && m.profile.id) || (m.profile && m.profile.username) || '';
+          if (id) allChoices.push({ id: id, name: m.display_name, groupIndex: g.index });
+        });
+      });
+      allChoices.sort(function (a, b) { return a.name.localeCompare(b.name); });
+      var optsHtml = allChoices.map(function (c) {
+        return '<option value="' + escapeHtml(c.id) + '">' + escapeHtml(c.name + ' (K' + c.groupIndex + ')') + '</option>';
+      }).join('');
+      swapA.innerHTML = optsHtml;
+      swapB.innerHTML = optsHtml;
+      if (prevA && allChoices.some(function (c) { return c.id === prevA; })) swapA.value = prevA;
+      if (prevB && allChoices.some(function (c) { return c.id === prevB; })) {
+        swapB.value = prevB;
+      } else if (allChoices.length > 1) {
+        swapB.value = allChoices[1].id;
+      }
+    }
+    if (resetBtn) {
+      var hasMoves = Object.keys(state.groupManualMoves || {}).length > 0;
+      resetBtn.classList.toggle('hidden', !hasMoves);
+    }
   }
 
   function downloadExecutiveExcelWorkbook(summary, opts) {
@@ -2171,8 +2234,65 @@
     if ($('btn-groups-reshuffle')) {
       $('btn-groups-reshuffle').addEventListener('click', function () {
         state.groupSeed = (state.groupSeed || 0) + 1;
+        state.groupManualMoves = {};
+        saveGroupManualMoves(state.groupManualMoves);
         renderAdminGroupsTab();
         showToast(t('groupsReshuffledToast'), 'success');
+      });
+    }
+    if ($('groups-cards-grid')) {
+      $('groups-cards-grid').addEventListener('change', function (e) {
+        var sel = e.target.closest('.group-move-select');
+        if (!sel) return;
+        var uid = sel.dataset.moveUserid;
+        var targetGrp = parseInt(sel.value, 10);
+        if (!uid || !(targetGrp >= 1 && targetGrp <= 6)) return;
+        state.groupManualMoves = Object.assign({}, state.groupManualMoves || {});
+        state.groupManualMoves[uid] = targetGrp;
+        saveGroupManualMoves(state.groupManualMoves);
+        var rec = (state.adminRecords || []).find(function (r) {
+          return (r.profile && r.profile.id === uid) || (r.profile && r.profile.username === uid);
+        });
+        renderAdminGroupsTab();
+        showToast(t('groupsMovedToast', { name: rec ? rec.display_name : uid, group: targetGrp }), 'success');
+      });
+    }
+    if ($('btn-groups-swap')) {
+      $('btn-groups-swap').addEventListener('click', function () {
+        var idA = $('groups-swap-a') ? $('groups-swap-a').value : '';
+        var idB = $('groups-swap-b') ? $('groups-swap-b').value : '';
+        if (!idA || !idB || idA === idB) {
+          showToast(t('groupsSwapSameErr'), 'error');
+          return;
+        }
+        var res = getCurrentGroupsResult();
+        if (!res) return;
+        var grpA = null;
+        var grpB = null;
+        var nameA = idA;
+        var nameB = idB;
+        res.groups.forEach(function (g) {
+          g.members.forEach(function (m) {
+            var mid = (m.profile && m.profile.id) || (m.profile && m.profile.username) || '';
+            if (mid === idA) { grpA = g.index; nameA = m.display_name; }
+            if (mid === idB) { grpB = g.index; nameB = m.display_name; }
+          });
+        });
+        if (!grpA || !grpB) return;
+        state.groupManualMoves = Object.assign({}, state.groupManualMoves || {});
+        state.groupManualMoves[idA] = grpB;
+        state.groupManualMoves[idB] = grpA;
+        saveGroupManualMoves(state.groupManualMoves);
+        renderAdminGroupsTab();
+        showToast(t('groupsSwappedToast', { a: nameA, b: nameB }), 'success');
+      });
+    }
+    if ($('btn-groups-reset-moves')) {
+      $('btn-groups-reset-moves').addEventListener('click', function () {
+        state.groupManualMoves = {};
+        saveGroupManualMoves(state.groupManualMoves);
+        renderAdminGroupsTab();
+        showToast(t('groupsMovesResetToast'), 'info');
       });
     }
     if ($('btn-groups-export-excel')) {
