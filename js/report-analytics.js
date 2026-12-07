@@ -1094,6 +1094,411 @@
     return [summarySheet, staffSheet];
   }
 
+  function hashStringSeed(text) {
+    var str = String(text || '');
+    var h = 2166136261;
+    for (var i = 0; i < str.length; i += 1) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+
+  function buildBalancedGroups(records, options) {
+    var opts = options || {};
+    var groupCount = Math.max(2, Math.min(12, parseInt(opts.groupCount, 10) || 6));
+    var excludeRegional = opts.excludeRegionalOffices !== false;
+    var excludeInactive = opts.excludeInactive !== false;
+    var onlyDeclared = Boolean(opts.onlyDeclared);
+    var seed = parseInt(opts.seed, 10) || 0;
+    var lang = opts.lang === 'en' ? 'en' : 'ms';
+
+    var allRecords = Array.isArray(records) ? records : [];
+    var excludedRegionalCount = 0;
+    var excludedInactiveCount = 0;
+    var excludedUndeclaredCount = 0;
+
+    var eligible = allRecords.filter(function (r) {
+      if (excludeInactive && r.profile && r.profile.is_active === false) {
+        excludedInactiveCount += 1;
+        return false;
+      }
+      if (excludeRegional && isRegionalOffice(r.department)) {
+        excludedRegionalCount += 1;
+        return false;
+      }
+      if (onlyDeclared && !r.has_declared) {
+        excludedUndeclaredCount += 1;
+        return false;
+      }
+      return true;
+    });
+
+    var ageSumTotal = 0;
+    var ageCountTotal = 0;
+    eligible.forEach(function (r) {
+      var a = r.live_age !== null && r.live_age !== undefined && r.live_age !== '' ? Number(r.live_age) : NaN;
+      if (Number.isFinite(a)) {
+        ageSumTotal += a;
+        ageCountTotal += 1;
+      }
+    });
+    var overallAvgAge = ageCountTotal > 0 ? ageSumTotal / ageCountTotal : 38;
+
+    function statusPriority(cls) {
+      if (cls === 'sick_condition') return 0;
+      if (cls === 'sick_monitoring') return 1;
+      if (cls === 'healthy') return 2;
+      return 3;
+    }
+
+    var sortedCandidates = eligible.slice().sort(function (a, b) {
+      var clsA = classifyHealthStatus(a);
+      var clsB = classifyHealthStatus(b);
+      var pa = statusPriority(clsA);
+      var pb = statusPriority(clsB);
+      if (pa !== pb) return pa - pb;
+
+      var ageA = Number.isFinite(Number(a.live_age)) ? Number(a.live_age) : -1;
+      var ageB = Number.isFinite(Number(b.live_age)) ? Number(b.live_age) : -1;
+      var brA = getAgeBracketKey(ageA >= 0 ? ageA : null);
+      var brB = getAgeBracketKey(ageB >= 0 ? ageB : null);
+      if (brA !== brB) return brA.localeCompare(brB);
+
+      if (seed > 0) {
+        var idA = (a.profile && a.profile.id) || a.display_name || '';
+        var idB = (b.profile && b.profile.id) || b.display_name || '';
+        return hashStringSeed(seed + ':' + idA) - hashStringSeed(seed + ':' + idB);
+      }
+
+      if (ageB !== ageA) return ageB - ageA;
+      return String(a.display_name || '').localeCompare(String(b.display_name || ''));
+    });
+
+    var groups = [];
+    for (var gIdx = 0; gIdx < groupCount; gIdx += 1) {
+      groups.push({
+        index: gIdx + 1,
+        name: (lang === 'en' ? 'Group ' : 'Kumpulan ') + (gIdx + 1),
+        members: [],
+        total: 0,
+        male: 0,
+        female: 0,
+        genderUnknown: 0,
+        healthy: 0,
+        sick: 0,
+        sickCondition: 0,
+        sickMonitoring: 0,
+        pending: 0,
+        ageSum: 0,
+        knownAgeCount: 0,
+        minAge: null,
+        maxAge: null,
+        avgAge: null,
+        genderCounts: { Lelaki: 0, Perempuan: 0, unknown: 0 },
+        ageBracketCounts: {},
+        deptCounts: {},
+        conditionCounts: {}
+      });
+    }
+
+    sortedCandidates.forEach(function (r) {
+      var cls = classifyHealthStatus(r);
+      var ageVal = r.live_age !== null && r.live_age !== undefined && r.live_age !== '' ? Number(r.live_age) : NaN;
+      var hasAge = Number.isFinite(ageVal);
+      var ageBracket = getAgeBracketKey(hasAge ? ageVal : null);
+      var gKey = r.gender === 'Lelaki' || r.gender === 'Perempuan' ? r.gender : 'unknown';
+      var dept = String((r.department && r.department !== '-' ? r.department : '') || '-').trim() || '-';
+      var conds = Array.isArray(r.conditions) ? r.conditions : [];
+
+      var minSize = groups.reduce(function (m, grp) { return Math.min(m, grp.members.length); }, Infinity);
+      var bestGroup = groups[0];
+      var bestScore = Infinity;
+
+      for (var i = 0; i < groups.length; i += 1) {
+        var grp = groups[i];
+        var score = 0;
+
+        score += (grp.members.length - minSize) * 1000;
+
+        if (isSickClass(cls)) {
+          score += grp.sick * 160;
+          if (cls === 'sick_condition') score += grp.sickCondition * 80;
+          if (cls === 'sick_monitoring') score += grp.sickMonitoring * 50;
+          for (var cIdx = 0; cIdx < conds.length; cIdx += 1) {
+            var cName = String(conds[cIdx] || '').trim();
+            if (cName) score += (grp.conditionCounts[cName] || 0) * 40;
+          }
+        } else if (cls === 'healthy') {
+          score += grp.healthy * 12;
+        } else {
+          score += grp.pending * 25;
+        }
+
+        if (gKey === 'Lelaki' || gKey === 'Perempuan') {
+          score += (grp.genderCounts[gKey] || 0) * 55;
+        }
+
+        if (hasAge) {
+          score += (grp.ageBracketCounts[ageBracket] || 0) * 30;
+          var projAvg = (grp.ageSum + ageVal) / (grp.knownAgeCount + 1);
+          score += Math.abs(projAvg - overallAvgAge) * 10;
+        }
+
+        score += (grp.deptCounts[dept] || 0) * 20;
+
+        var tieKey = seed + ':' + i + ':' + ((r.profile && r.profile.id) || r.display_name || '');
+        score += (hashStringSeed(tieKey) % 100) * 0.001;
+
+        if (score < bestScore) {
+          bestScore = score;
+          bestGroup = grp;
+        }
+      }
+
+      bestGroup.members.push(r);
+      bestGroup.total += 1;
+      bestGroup.genderCounts[gKey] = (bestGroup.genderCounts[gKey] || 0) + 1;
+      if (gKey === 'Lelaki') bestGroup.male += 1;
+      else if (gKey === 'Perempuan') bestGroup.female += 1;
+      else bestGroup.genderUnknown += 1;
+
+      if (cls === 'healthy') bestGroup.healthy += 1;
+      else if (cls === 'sick_condition') { bestGroup.sick += 1; bestGroup.sickCondition += 1; }
+      else if (cls === 'sick_monitoring') { bestGroup.sick += 1; bestGroup.sickMonitoring += 1; }
+      else bestGroup.pending += 1;
+
+      if (hasAge) {
+        bestGroup.ageSum += ageVal;
+        bestGroup.knownAgeCount += 1;
+        if (bestGroup.minAge === null || ageVal < bestGroup.minAge) bestGroup.minAge = ageVal;
+        if (bestGroup.maxAge === null || ageVal > bestGroup.maxAge) bestGroup.maxAge = ageVal;
+        bestGroup.ageBracketCounts[ageBracket] = (bestGroup.ageBracketCounts[ageBracket] || 0) + 1;
+      }
+
+      bestGroup.deptCounts[dept] = (bestGroup.deptCounts[dept] || 0) + 1;
+      conds.forEach(function (c) {
+        var clean = String(c || '').trim();
+        if (clean) bestGroup.conditionCounts[clean] = (bestGroup.conditionCounts[clean] || 0) + 1;
+      });
+    });
+
+    groups.forEach(function (grp) {
+      grp.avgAge = grp.knownAgeCount > 0 ? Math.round((grp.ageSum / grp.knownAgeCount) * 10) / 10 : null;
+      grp.members.sort(function (a, b) {
+        return String(a.display_name || '').localeCompare(String(b.display_name || ''));
+      });
+    });
+
+    return {
+      lang: lang,
+      groupCount: groupCount,
+      excludeRegional: excludeRegional,
+      onlyDeclared: onlyDeclared,
+      seed: seed,
+      totalMembers: eligible.length,
+      excludedRegionalCount: excludedRegionalCount,
+      excludedInactiveCount: excludedInactiveCount,
+      excludedUndeclaredCount: excludedUndeclaredCount,
+      overallAvgAge: ageCountTotal > 0 ? Math.round(overallAvgAge * 10) / 10 : null,
+      groups: groups
+    };
+  }
+
+  function buildGroupsExcelSheets(groupResult, opts) {
+    var cfg = opts || {};
+    var lang = groupResult.lang === 'en' ? 'en' : 'ms';
+    var L = getLabels(lang);
+    var translateStatusFn = cfg.translateStatus || function (s) { return s; };
+    var translateGenderFn = cfg.translateGender || function (g) { return g; };
+    var translateConditionFn = cfg.translateCondition || function (c) { return c; };
+    var formatDateTimeFn = cfg.formatDateTime || function (d) { return String(d || '-'); };
+
+    var titleText = lang === 'en'
+      ? 'BALANCED 6-GROUP STAFF ALLOCATION REPORT'
+      : 'LAPORAN PEMBAHAGIAN 6 KUMPULAN SEIMBANG KAKITANGAN';
+    var scopeText = groupResult.excludeRegional ? L.scopeAllHQ : L.scopeAllInclRegional;
+
+    var sumRows = [];
+    sumRows.push({ cells: [{ value: L.agency + ' — ' + L.division, styleId: 'title' }] });
+    sumRows.push({ cells: [{ value: titleText, styleId: 'title' }] });
+    sumRows.push({
+      cells: [{
+        value: L.cycleLabel + ': ' + (cfg.cycleCode || '2026') + '  |  ' + L.scopeLabel + ': ' + scopeText + '  |  ' + L.generatedLabel + ': ' + formatDateTimeFn(cfg.generatedAt || new Date().toISOString()),
+        styleId: 'meta'
+      }]
+    });
+    if (groupResult.excludeRegional && groupResult.excludedRegionalCount > 0) {
+      sumRows.push({ cells: [{ value: formatTemplate(L.excludedNote, { count: groupResult.excludedRegionalCount }), styleId: 'meta' }] });
+    }
+    sumRows.push({ cells: [''] });
+    sumRows.push({
+      styleId: 'header',
+      cells: lang === 'en'
+        ? ['Group', 'Total', 'Male', 'Female', 'Avg Age', 'Age Range', 'Healthy', 'Illness / Monitoring', 'Not Submitted']
+        : ['Kumpulan', 'Jumlah Ahli', 'Lelaki', 'Perempuan', 'Purata Umur', 'Julat Umur', 'Sihat', 'Sakit / Pemantauan', 'Belum Isi']
+    });
+
+    var totMale = 0;
+    var totFemale = 0;
+    var totHealthy = 0;
+    var totSick = 0;
+    var totPending = 0;
+
+    groupResult.groups.forEach(function (g) {
+      totMale += g.male;
+      totFemale += g.female;
+      totHealthy += g.healthy;
+      totSick += g.sick;
+      totPending += g.pending;
+      var rangeTxt = g.minAge !== null ? (g.minAge + ' – ' + g.maxAge) : '-';
+      sumRows.push({
+        cells: [g.name, g.total, g.male, g.female, g.avgAge !== null ? g.avgAge : '-', rangeTxt, g.healthy, g.sick, g.pending]
+      });
+    });
+
+    sumRows.push({
+      styleId: 'total',
+      cells: [
+        L.rowGrandTotal,
+        groupResult.totalMembers,
+        totMale,
+        totFemale,
+        groupResult.overallAvgAge !== null ? groupResult.overallAvgAge : '-',
+        '-',
+        totHealthy,
+        totSick,
+        totPending
+      ]
+    });
+
+    var memberHeaders = lang === 'en'
+      ? ['Group', 'No.', 'Full Name', 'Username', 'Division / Section', 'Position', 'Grade', 'Age', 'Gender', 'Health Status', 'Conditions', 'Other Conditions']
+      : ['Kumpulan', 'Bil.', 'Nama Penuh', 'ID Pengguna', 'Bahagian / Seksyen', 'Jawatan', 'Gred', 'Umur', 'Jantina', 'Status Kesihatan', 'Senarai Penyakit', 'Penyakit Lain'];
+
+    var memberRows = [];
+    groupResult.groups.forEach(function (g) {
+      g.members.forEach(function (r, idx) {
+        var d = r.declaration;
+        var conds = (r.conditions || []).map(function (c) { return translateConditionFn(c); });
+        memberRows.push([
+          g.name,
+          idx + 1,
+          r.display_name,
+          r.profile ? r.profile.username : '-',
+          r.department || '-',
+          r.position || '-',
+          r.grade || '-',
+          d && r.live_age !== null ? Number(r.live_age) : '-',
+          d ? translateGenderFn(r.gender) : '-',
+          translateStatusFn(r.health_status),
+          conds.length > 0 ? conds.join('; ') : '-',
+          d && d.other_conditions ? d.other_conditions : '-'
+        ]);
+      });
+    });
+
+    return [
+      {
+        name: lang === 'en' ? 'Groups Summary' : 'Ringkasan 6 Kumpulan',
+        columnWidths: [140, 90, 80, 90, 95, 95, 80, 125, 95],
+        rows: sumRows
+      },
+      {
+        name: lang === 'en' ? 'Group Members' : 'Senarai Ahli Kumpulan',
+        headers: memberHeaders,
+        rows: memberRows
+      }
+    ];
+  }
+
+  function buildStandaloneGroupsHTML(groupResult, opts) {
+    var cfg = opts || {};
+    var lang = groupResult.lang === 'en' ? 'en' : 'ms';
+    var L = getLabels(lang);
+    var translateStatusFn = cfg.translateStatus || function (s) { return s; };
+    var translateGenderFn = cfg.translateGender || function (g) { return g; };
+    var translateConditionFn = cfg.translateCondition || function (c) { return c; };
+    var formatDateTimeFn = cfg.formatDateTime || function (d) { return String(d || '-'); };
+    var titleText = lang === 'en'
+      ? 'BALANCED 6-GROUP STAFF ALLOCATION'
+      : 'SENARAI PEMBAHAGIAN 6 KUMPULAN SEIMBANG KAKITANGAN';
+    var scopeText = groupResult.excludeRegional ? L.scopeAllHQ : L.scopeAllInclRegional;
+
+    var sumRowsHtml = groupResult.groups.map(function (g) {
+      var rangeTxt = g.minAge !== null ? (g.minAge + '–' + g.maxAge) : '-';
+      return (
+        '<tr>' +
+        '<td><strong>' + escapeHtml(g.name) + '</strong></td>' +
+        '<td class="num"><strong>' + g.total + '</strong></td>' +
+        '<td class="num">' + g.male + '</td>' +
+        '<td class="num">' + g.female + '</td>' +
+        '<td class="num">' + (g.avgAge !== null ? g.avgAge : '-') + '</td>' +
+        '<td class="num">' + escapeHtml(rangeTxt) + '</td>' +
+        '<td class="num text-sihat">' + g.healthy + '</td>' +
+        '<td class="num text-sakit">' + g.sick + '</td>' +
+        '<td class="num">' + g.pending + '</td>' +
+        '</tr>'
+      );
+    }).join('');
+
+    var cardsHtml = groupResult.groups.map(function (g) {
+      var membersHtml = g.members.map(function (r, idx) {
+        var d = r.declaration;
+        var conds = (r.conditions || []).map(function (c) { return translateConditionFn(c); });
+        if (d && d.other_conditions) conds.push(d.other_conditions);
+        var ageGender = d && r.live_age !== null ? (r.live_age + ' / ' + translateGenderFn(r.gender)) : '-';
+        return (
+          '<tr>' +
+          '<td class="num">' + (idx + 1) + '</td>' +
+          '<td><strong>' + escapeHtml(r.display_name) + '</strong><div class="sub">' + escapeHtml(shortDepartmentLabel(r.department)) + '</div></td>' +
+          '<td>' + escapeHtml(ageGender) + '</td>' +
+          '<td>' + escapeHtml(translateStatusFn(r.health_status)) + (conds.length > 0 ? '<div class="sub">' + escapeHtml(conds.join('; ')) + '</div>' : '') + '</td>' +
+          '</tr>'
+        );
+      }).join('');
+
+      return (
+        '<div class="g-card">' +
+        '<div class="g-head"><span>' + escapeHtml(g.name) + ' (' + g.total + ')</span><span class="g-meta">L:' + g.male + ' · P:' + g.female + ' · ' + (g.avgAge !== null ? g.avgAge + ' thn' : '-') + ' · Sihat:' + g.healthy + ' · Sakit:' + g.sick + '</span></div>' +
+        '<table class="report-table"><thead><tr><th class="num">#</th><th>' + escapeHtml(L.colStaffName) + '</th><th>' + escapeHtml(L.colAgeGender) + '</th><th>' + escapeHtml(L.colStatus) + '</th></tr></thead><tbody>' + membersHtml + '</tbody></table>' +
+        '</div>'
+      );
+    }).join('');
+
+    return (
+      '<!DOCTYPE html>\n<html lang="' + lang + '">\n<head>\n<meta charset="UTF-8" />\n' +
+      '<meta name="viewport" content="width=device-width, initial-scale=1.0" />\n' +
+      '<title>' + escapeHtml(titleText) + '</title>\n' +
+      '<style>\n' +
+      '*,*::before,*::after{box-sizing:border-box}\n' +
+      'body{margin:0;padding:20px;font-family:"Segoe UI",system-ui,-apple-system,sans-serif;background:#f1f5f9;color:#0f172a;-webkit-print-color-adjust:exact;print-color-adjust:exact}\n' +
+      '.wrap{max-width:1160px;margin:0 auto;background:#fff;padding:24px 28px;border-radius:14px}\n' +
+      '.hdr{text-align:center;border-bottom:2px solid #0f172a;padding-bottom:12px;margin-bottom:16px}\n' +
+      '.hdr .ag{font-size:12px;font-weight:700;color:#475569}.hdr .dv{font-size:14px;font-weight:800;color:#005cb9;margin-top:2px}.hdr h1{font-size:16px;margin:6px 0 4px}\n' +
+      '.hdr .mt{font-size:11.5px;color:#475569}.hdr .ex{font-size:11.5px;font-weight:600;color:#0f766e;margin-top:4px}\n' +
+      '.report-table{width:100%;border-collapse:collapse;font-size:11.5px;margin-bottom:14px}\n' +
+      '.report-table th,.report-table td{padding:6px 7px;border-bottom:1px solid #e2e8f0;text-align:left;vertical-align:top}\n' +
+      '.report-table th{background:#f8fafc;color:#334155;font-weight:700}.num{text-align:right;font-variant-numeric:tabular-nums}\n' +
+      '.text-sihat{color:#047857;font-weight:700}.text-sakit{color:#b91c1c;font-weight:700}\n' +
+      '.g-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}\n' +
+      '.g-card{border:1px solid #cbd5e1;border-radius:10px;overflow:hidden;break-inside:avoid}\n' +
+      '.g-head{background:#005cb9;color:#fff;padding:9px 12px;font-weight:800;font-size:13px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}\n' +
+      '.g-meta{font-size:11px;font-weight:600;opacity:.92}\n' +
+      '.sub{font-size:10.5px;color:#64748b}\n' +
+      '@media(max-width:780px){.g-grid{grid-template-columns:1fr}body{padding:10px}.wrap{padding:14px}}\n' +
+      '@media print{@page{size:A4 landscape;margin:10mm}body{background:#fff;padding:0}.wrap{padding:0;max-width:none}}\n' +
+      '</style>\n</head>\n<body><div class="wrap">' +
+      '<header class="hdr"><div class="ag">' + escapeHtml(L.agency) + '</div><div class="dv">' + escapeHtml(L.division) + '</div><h1>' + escapeHtml(titleText) + '</h1>' +
+      '<div class="mt">' + escapeHtml(L.cycleLabel + ': ' + (cfg.cycleCode || '2026') + '  |  ' + L.scopeLabel + ': ' + scopeText + '  |  ' + L.generatedLabel + ': ' + formatDateTimeFn(cfg.generatedAt || new Date().toISOString())) + '</div>' +
+      (groupResult.excludeRegional && groupResult.excludedRegionalCount > 0 ? '<div class="ex">' + escapeHtml(formatTemplate(L.excludedNote, { count: groupResult.excludedRegionalCount })) + '</div>' : '') +
+      '</header>' +
+      '<table class="report-table"><thead><tr><th>Kumpulan</th><th class="num">Jumlah</th><th class="num">Lelaki</th><th class="num">Perempuan</th><th class="num">Purata Umur</th><th class="num">Julat</th><th class="num">Sihat</th><th class="num">Sakit</th><th class="num">Belum Isi</th></tr></thead><tbody>' + sumRowsHtml + '</tbody></table>' +
+      '<div class="g-grid">' + cardsHtml + '</div>' +
+      '</div></body></html>'
+    );
+  }
+
   var api = {
     isRegionalOffice: isRegionalOffice,
     shortDepartmentLabel: shortDepartmentLabel,
@@ -1103,7 +1508,10 @@
     renderTextBar: renderTextBar,
     buildExecutiveReportHTML: buildExecutiveReportHTML,
     buildStandaloneReportHTML: buildStandaloneReportHTML,
-    buildExecutiveExcelSheets: buildExecutiveExcelSheets
+    buildExecutiveExcelSheets: buildExecutiveExcelSheets,
+    buildBalancedGroups: buildBalancedGroups,
+    buildGroupsExcelSheets: buildGroupsExcelSheets,
+    buildStandaloneGroupsHTML: buildStandaloneGroupsHTML
   };
 
   if (typeof module !== 'undefined' && module.exports) {

@@ -35,7 +35,8 @@
     forcedPasswordLock: false,
     lastCreatedCredentials: '',
     lastValidICDigits: '',
-    detailModalUserId: null
+    detailModalUserId: null,
+    groupSeed: 0
   };
 
   function $(id) {
@@ -1346,6 +1347,7 @@
     renderAdminAnalytics(sections);
     renderAdminDeclarationsTable();
     renderAdminUsersTable();
+    renderAdminGroupsTab();
   }
 
   async function loadAdminView() {
@@ -1388,10 +1390,14 @@
     var declTab = $('admin-tab-declarations');
     var usersTab = $('admin-tab-users');
     var annTab = $('admin-tab-announcements');
+    var groupsTab = $('admin-tab-groups');
     declTab.classList.toggle('hidden', tabName !== 'declarations');
     usersTab.classList.toggle('hidden', tabName !== 'users');
     if (annTab) annTab.classList.toggle('hidden', tabName !== 'announcements');
-    var activeEl = tabName === 'declarations' ? declTab : (tabName === 'users' ? usersTab : annTab);
+    if (groupsTab) groupsTab.classList.toggle('hidden', tabName !== 'groups');
+    var activeEl = tabName === 'declarations'
+      ? declTab
+      : (tabName === 'users' ? usersTab : (tabName === 'groups' ? groupsTab : annTab));
     replayAnimation(activeEl, 'view-animate');
   }
 
@@ -1566,6 +1572,130 @@
     }
     renderExecutiveReportModal();
     openModal('modal-executive-report');
+  }
+
+  function getCurrentGroupsResult() {
+    if (!root.ReportAnalytics) return null;
+    var exclEl = $('groups-exclude-regional');
+    var onlyDeclEl = $('groups-only-declared');
+    return root.ReportAnalytics.buildBalancedGroups(state.adminRecords, {
+      groupCount: 6,
+      excludeRegionalOffices: exclEl ? exclEl.checked : true,
+      onlyDeclared: onlyDeclEl ? onlyDeclEl.checked : false,
+      seed: state.groupSeed || 0,
+      lang: root.AppI18n.getLanguage()
+    });
+  }
+
+  function renderAdminGroupsTab() {
+    var summaryTbody = $('groups-summary-tbody');
+    var gridEl = $('groups-cards-grid');
+    var badgeEl = $('groups-scope-badge');
+    var printMetaEl = $('print-groups-meta');
+    if (!summaryTbody || !gridEl || !root.ReportAnalytics) return;
+
+    var res = getCurrentGroupsResult();
+    if (!res) return;
+
+    if (badgeEl) {
+      badgeEl.textContent = res.excludeRegional && res.excludedRegionalCount > 0
+        ? t('groupsScopeBadge', { count: res.totalMembers, excluded: res.excludedRegionalCount })
+        : t('groupsScopeAllBadge', { count: res.totalMembers });
+    }
+    if (printMetaEl) {
+      printMetaEl.textContent =
+        (state.selectedAdminCycleCode || state.activeCycleCode || '2026') + '  |  ' +
+        (badgeEl ? badgeEl.textContent : '') + '  |  ' +
+        formatDateTime(new Date().toISOString());
+    }
+
+    if (res.totalMembers === 0) {
+      summaryTbody.innerHTML = '<tr><td colspan="9" class="muted-sm">' + escapeHtml(t('groupsEmptyMsg')) + '</td></tr>';
+      gridEl.innerHTML = '<div class="card empty-state">' + escapeHtml(t('groupsEmptyMsg')) + '</div>';
+      return;
+    }
+
+    var totM = 0;
+    var totF = 0;
+    var totH = 0;
+    var totS = 0;
+    var totP = 0;
+
+    summaryTbody.innerHTML = res.groups.map(function (g) {
+      totM += g.male;
+      totF += g.female;
+      totH += g.healthy;
+      totS += g.sick;
+      totP += g.pending;
+      var rangeTxt = g.minAge !== null ? (g.minAge + '–' + g.maxAge) : '-';
+      return (
+        '<tr>' +
+        '<td data-label="' + escapeHtml(t('thGroup')) + '"><strong>' + escapeHtml(g.name) + '</strong></td>' +
+        '<td data-label="' + escapeHtml(t('thMembersCount')) + '"><strong>' + g.total + '</strong></td>' +
+        '<td data-label="' + escapeHtml(t('thMale')) + '">' + g.male + '</td>' +
+        '<td data-label="' + escapeHtml(t('thFemale')) + '">' + g.female + '</td>' +
+        '<td data-label="' + escapeHtml(t('thAvgAge')) + '">' + (g.avgAge !== null ? g.avgAge : '-') + '</td>' +
+        '<td data-label="' + escapeHtml(t('thAgeRange')) + '">' + escapeHtml(rangeTxt) + '</td>' +
+        '<td data-label="' + escapeHtml(t('thSihatShort')) + '" class="text-sihat">' + g.healthy + '</td>' +
+        '<td data-label="' + escapeHtml(t('thSakitShort')) + '" class="text-sakit">' + g.sick + '</td>' +
+        '<td data-label="' + escapeHtml(t('thPendingShort')) + '">' + g.pending + '</td>' +
+        '</tr>'
+      );
+    }).join('') +
+    '<tr class="report-row-total">' +
+    '<td><strong>' + escapeHtml(t('thGroup') === 'Group' ? 'Total' : 'Jumlah') + '</strong></td>' +
+    '<td><strong>' + res.totalMembers + '</strong></td>' +
+    '<td>' + totM + '</td>' +
+    '<td>' + totF + '</td>' +
+    '<td>' + (res.overallAvgAge !== null ? res.overallAvgAge : '-') + '</td>' +
+    '<td>-</td>' +
+    '<td class="text-sihat">' + totH + '</td>' +
+    '<td class="text-sakit">' + totS + '</td>' +
+    '<td>' + totP + '</td>' +
+    '</tr>';
+
+    gridEl.innerHTML = res.groups.map(function (g) {
+      var membersHtml = g.members.map(function (r, idx) {
+        var d = r.declaration;
+        var conds = (r.conditions || []).map(function (c) { return root.AppI18n.translateCondition(c); });
+        if (d && d.other_conditions) conds.push(d.other_conditions);
+        var ageGender = d && r.live_age !== null
+          ? r.live_age + ' / ' + root.AppI18n.translateGender(r.gender)
+          : '-';
+        return (
+          '<tr>' +
+          '<td class="num">' + (idx + 1) + '</td>' +
+          '<td><div class="cell-main">' + escapeHtml(r.display_name) + '</div><div class="cell-sub">' + escapeHtml(root.ReportAnalytics.shortDepartmentLabel(r.department)) + '</div></td>' +
+          '<td>' + escapeHtml(ageGender) + '</td>' +
+          '<td>' + statusBadgeHTML(r.health_status) + (conds.length > 0 ? '<div class="cell-sub">' + escapeHtml(conds.join('; ')) + '</div>' : '') + '</td>' +
+          '</tr>'
+        );
+      }).join('');
+
+      var avgTxt = g.avgAge !== null ? g.avgAge + (res.lang === 'en' ? ' yrs' : ' thn') : '-';
+      return (
+        '<div class="group-card group-accent-' + ((g.index - 1) % 6 + 1) + '">' +
+        '<div class="group-card-head">' +
+        '<span class="group-card-title">' + escapeHtml(g.name) + '</span>' +
+        '<span class="group-card-count">' + g.total + (res.lang === 'en' ? ' staff' : ' orang') + '</span>' +
+        '</div>' +
+        '<div class="group-card-stats">' +
+        '<span class="group-stat-pill">L: ' + g.male + ' · P: ' + g.female + '</span>' +
+        '<span class="group-stat-pill">' + escapeHtml(t('thAvgAge')) + ': ' + escapeHtml(avgTxt) + '</span>' +
+        '<span class="group-stat-pill text-sihat">' + escapeHtml(t('thSihatShort')) + ': ' + g.healthy + '</span>' +
+        '<span class="group-stat-pill text-sakit">' + escapeHtml(t('thSakitShort')) + ': ' + g.sick + '</span>' +
+        '</div>' +
+        '<div class="table-responsive">' +
+        '<table class="group-member-table"><thead><tr>' +
+        '<th class="num">#</th>' +
+        '<th>' + escapeHtml(t('thStaff')) + '</th>' +
+        '<th>' + escapeHtml(t('thAgeGender')) + '</th>' +
+        '<th>' + escapeHtml(t('thHealthStatus')) + '</th>' +
+        '</tr></thead><tbody>' + membersHtml + '</tbody></table>' +
+        '</div>' +
+        '</div>'
+      );
+    }).join('');
   }
 
   function downloadExecutiveExcelWorkbook(summary, opts) {
@@ -2031,6 +2161,76 @@
       updatePrintReportMeta(getFilteredDeclarations().length);
       root.print();
     });
+
+    if ($('groups-exclude-regional')) {
+      $('groups-exclude-regional').addEventListener('change', renderAdminGroupsTab);
+    }
+    if ($('groups-only-declared')) {
+      $('groups-only-declared').addEventListener('change', renderAdminGroupsTab);
+    }
+    if ($('btn-groups-reshuffle')) {
+      $('btn-groups-reshuffle').addEventListener('click', function () {
+        state.groupSeed = (state.groupSeed || 0) + 1;
+        renderAdminGroupsTab();
+        showToast(t('groupsReshuffledToast'), 'success');
+      });
+    }
+    if ($('btn-groups-export-excel')) {
+      $('btn-groups-export-excel').addEventListener('click', function () {
+        var res = getCurrentGroupsResult();
+        if (!res || res.totalMembers === 0) {
+          showToast(t('noExportRowsToast'), 'error');
+          return;
+        }
+        var sheets = root.ReportAnalytics.buildGroupsExcelSheets(res, {
+          cycleCode: state.selectedAdminCycleCode || state.activeCycleCode || '2026',
+          generatedAt: new Date().toISOString(),
+          translateStatus: function (s) { return root.AppI18n.translateStatus(s); },
+          translateGender: function (g) { return root.AppI18n.translateGender(g); },
+          translateCondition: function (c) { return root.AppI18n.translateCondition(c); },
+          formatDateTime: formatDateTime
+        });
+        var xml = root.CSVExport.buildWorkbookXML(sheets);
+        var dateStamp = new Date().toISOString().slice(0, 10);
+        root.CSVExport.triggerDownload(
+          'pembahagian-6-kumpulan-jupem-sabah-' + dateStamp + '.xls',
+          xml,
+          'application/vnd.ms-excel;charset=utf-8;'
+        );
+        showToast(t('groupsExcelToast'), 'success');
+      });
+    }
+    if ($('btn-groups-download-html')) {
+      $('btn-groups-download-html').addEventListener('click', function () {
+        var res = getCurrentGroupsResult();
+        if (!res || res.totalMembers === 0) {
+          showToast(t('noExportRowsToast'), 'error');
+          return;
+        }
+        var htmlDoc = root.ReportAnalytics.buildStandaloneGroupsHTML(res, {
+          cycleCode: state.selectedAdminCycleCode || state.activeCycleCode || '2026',
+          generatedAt: new Date().toISOString(),
+          translateStatus: function (s) { return root.AppI18n.translateStatus(s); },
+          translateGender: function (g) { return root.AppI18n.translateGender(g); },
+          translateCondition: function (c) { return root.AppI18n.translateCondition(c); },
+          formatDateTime: formatDateTime
+        });
+        var dateStamp = new Date().toISOString().slice(0, 10);
+        root.CSVExport.triggerDownload(
+          'pembahagian-6-kumpulan-jupem-sabah-' + dateStamp + '.html',
+          htmlDoc,
+          'text/html;charset=utf-8;'
+        );
+        showToast(t('groupsHtmlToast'), 'success');
+      });
+    }
+    if ($('btn-groups-print')) {
+      $('btn-groups-print').addEventListener('click', function () {
+        document.body.classList.remove('printing-executive-report');
+        renderAdminGroupsTab();
+        root.print();
+      });
+    }
 
     function syncAutoEmailFromUsername() {
       var emailInput = $('cu-email');

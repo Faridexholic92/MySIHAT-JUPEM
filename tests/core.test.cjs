@@ -652,3 +652,101 @@ test('ReportAnalytics mengira umur, jantina, sakit vs sihat dan mengecualikan Pe
   const appSrc = fs.readFileSync(path.join(__dirname, '..', 'js/app.js'), 'utf8');
   assert.ok(appSrc.includes("r.grade || '-',"));
 });
+
+test('ReportAnalytics.buildBalancedGroups membahagi kakitangan HQ kepada 6 kumpulan seimbang (umur, sakit, jantina) tanpa Pejabat Wilayah', () => {
+  const hqDepts = [
+    'Cawangan Pentadbiran Dan Kewangan',
+    'Seksyen Pengurusan Maklumat Geospatial',
+    'Seksyen Penawanan Data',
+    'Seksyen Pangkalan Data Topografi'
+  ];
+  const regionalDepts = [
+    'Pejabat Topografi Wilayah Tawau',
+    'Pejabat Topografi Wilayah Sandakan',
+    'Pejabat Topografi Wilayah Kota Kinabalu'
+  ];
+  const dataset = [];
+
+  for (let i = 0; i < 97; i += 1) {
+    const isFemale = i % 2 === 1;
+    const isSick = i < 18;
+    dataset.push({
+      profile: { id: 'hq-' + i, username: 'user' + i, is_active: true },
+      display_name: 'Kakitangan HQ ' + String(i + 1).padStart(2, '0'),
+      department: hqDepts[i % hqDepts.length],
+      position: 'Penolong Juruukur',
+      grade: 'JA5',
+      has_declared: true,
+      live_age: 25 + ((i * 3) % 34),
+      gender: isFemale ? 'Perempuan' : 'Lelaki',
+      health_status: isSick
+        ? (i % 3 === 0 ? 'Mempunyai Masalah Kesihatan' : 'Dalam Pemantauan / Rawatan')
+        : 'Sihat',
+      conditions: isSick ? [i % 2 === 0 ? 'Darah Tinggi (Hipertensi)' : 'Asma / Lelah'] : [],
+      declaration: { id: 'decl-' + i }
+    });
+  }
+
+  for (let j = 0; j < 25; j += 1) {
+    dataset.push({
+      profile: { id: 'wil-' + j, username: 'wil' + j, is_active: true },
+      display_name: 'Kakitangan Wilayah ' + (j + 1),
+      department: regionalDepts[j % regionalDepts.length],
+      position: 'Penolong Juruukur',
+      grade: 'JA5',
+      has_declared: true,
+      live_age: 35,
+      gender: 'Lelaki',
+      health_status: 'Sihat',
+      conditions: [],
+      declaration: { id: 'wdecl-' + j }
+    });
+  }
+
+  const res = ReportAnalytics.buildBalancedGroups(dataset, {
+    groupCount: 6,
+    excludeRegionalOffices: true,
+    lang: 'ms'
+  });
+
+  assert.equal(res.totalMembers, 97);
+  assert.equal(res.excludedRegionalCount, 25);
+  assert.equal(res.groups.length, 6);
+
+  const sizes = res.groups.map((g) => g.total);
+  const sickCounts = res.groups.map((g) => g.sick);
+  const maleCounts = res.groups.map((g) => g.male);
+  const femaleCounts = res.groups.map((g) => g.female);
+
+  assert.ok(Math.max(...sizes) - Math.min(...sizes) <= 1, 'saiz kumpulan mesti seimbang (beza <= 1)');
+  assert.ok(Math.max(...sickCounts) - Math.min(...sickCounts) <= 1, 'bilangan sakit mesti seimbang (beza <= 1)');
+  assert.ok(Math.max(...maleCounts) - Math.min(...maleCounts) <= 1, 'bilangan lelaki mesti seimbang (beza <= 1)');
+  assert.ok(Math.max(...femaleCounts) - Math.min(...femaleCounts) <= 1, 'bilangan perempuan mesti seimbang (beza <= 1)');
+
+  for (const g of res.groups) {
+    assert.ok(g.members.every((m) => !ReportAnalytics.isRegionalOffice(m.department)));
+    assert.ok(Math.abs(g.avgAge - res.overallAvgAge) <= 2.5, 'purata umur setiap kumpulan hampir sama');
+  }
+
+  const reshuffled = ReportAnalytics.buildBalancedGroups(dataset, {
+    groupCount: 6,
+    excludeRegionalOffices: true,
+    seed: 2,
+    lang: 'ms'
+  });
+  assert.equal(reshuffled.totalMembers, 97);
+  assert.notDeepEqual(
+    res.groups[0].members.map((m) => m.profile.id),
+    reshuffled.groups[0].members.map((m) => m.profile.id)
+  );
+
+  const sheets = ReportAnalytics.buildGroupsExcelSheets(res, { cycleCode: '2026' });
+  assert.equal(sheets.length, 2);
+  const xml = CSVExport.buildWorkbookXML(sheets);
+  assert.ok(xml.includes('Ringkasan 6 Kumpulan'));
+  assert.ok(xml.includes('Senarai Ahli Kumpulan'));
+
+  const html = ReportAnalytics.buildStandaloneGroupsHTML(res, { cycleCode: '2026' });
+  assert.ok(html.includes('Kumpulan 6'));
+  assert.equal(html.includes('Wilayah Tawau'), false);
+});

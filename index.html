@@ -31,7 +31,7 @@
   <meta name="twitter:description" content="Portal rasmi pengisytiharan dan pemantauan rekod kesihatan dalaman kakitangan JUPEM." />
   <meta name="twitter:image" content="https://mysihatjupem.dpdns.org/assets/icon-512.png?v=20261130a" />
 
-  <link rel="stylesheet" href="css/styles.css?v=20261201a" />
+  <link rel="stylesheet" href="css/styles.css?v=20261208a" />
   <script
     src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.min.js"
     integrity="sha384-7i/4BYWz4Mn+lJfg2HWfEPfZQ7tmFKF3CTSKlXBpxWjNlLjcg+T6smpHG4gLmU1u"
@@ -39,12 +39,12 @@
     defer
   ></script>
   <script src="js/config.js?v=20261130a" defer></script>
-  <script src="js/i18n.js?v=20261201a" defer></script>
+  <script src="js/i18n.js?v=20261208a" defer></script>
   <script src="js/ic-parser.js?v=20261130a" defer></script>
   <script src="js/csv-export.js?v=20261201a" defer></script>
-  <script src="js/report-analytics.js?v=20261201a" defer></script>
+  <script src="js/report-analytics.js?v=20261208a" defer></script>
   <script src="js/store.js?v=20261130a" defer></script>
-  <script src="js/app.js?v=20261201a" defer></script>
+  <script src="js/app.js?v=20261208a" defer></script>
 </head>
 <body>
 
@@ -596,6 +596,15 @@
             </svg>
             <span data-i18n="navAnnouncements">Pengumuman</span>
           </button>
+          <button type="button" class="sidebar-link" data-admin-tab="groups">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="9" cy="7" r="3"/>
+              <path d="M3 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2"/>
+              <circle cx="17" cy="9" r="2.5"/>
+              <path d="M21 21v-1.5a3.5 3.5 0 0 0-3-3.45"/>
+            </svg>
+            <span data-i18n="navGroups">Agihan 6 Kumpulan</span>
+          </button>
           <button type="button" class="sidebar-link" data-nav="staff-form">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
@@ -772,6 +781,9 @@
           </button>
           <button type="button" class="subtab" data-admin-tab="announcements" data-i18n="tabAnnouncements">
             Pengurusan Pengumuman
+          </button>
+          <button type="button" class="subtab" data-admin-tab="groups" data-i18n="tabGroups">
+            Pembahagian 6 Kumpulan
           </button>
         </div>
 
@@ -956,6 +968,80 @@
               Belum ada pengumuman didaftarkan.
             </div>
           </div>
+        </div>
+
+        <div id="admin-tab-groups" class="stack-md hidden">
+          <div id="print-groups-header" class="print-only-header">
+            <div class="print-agency" data-i18n="printHeaderAgency">JABATAN UKUR DAN PEMETAAN MALAYSIA (JUPEM)</div>
+            <div class="print-division" data-i18n="printHeaderDivision">BAHAGIAN PEMETAAN TOPOGRAFI SABAH</div>
+            <div class="print-title" data-i18n="groupsPrintTitle">SENARAI PEMBAHAGIAN 6 KUMPULAN SEIMBANG KAKITANGAN</div>
+            <div id="print-groups-meta" class="print-meta"></div>
+          </div>
+
+          <div class="card groups-toolbar-card no-print">
+            <div class="groups-head-row">
+              <div>
+                <h2 data-i18n="groupsTitle">Pembahagian 6 Kumpulan Seimbang</h2>
+                <p class="muted-sm" data-i18n="groupsDesc">
+                  Agihan seimbang automatik mengikut umur, status kesihatan/penyakit, jantina dan seksyen — Pejabat Wilayah Tawau, Sandakan &amp; Kota Kinabalu dikecualikan secara lalai.
+                </p>
+              </div>
+              <span id="groups-scope-badge" class="badge badge-teal">0 kakitangan diagihkan</span>
+            </div>
+
+            <div class="groups-controls-row">
+              <div class="groups-checks">
+                <label class="report-check-label">
+                  <input type="checkbox" id="groups-exclude-regional" checked />
+                  <span data-i18n="groupsExcludeRegionalLabel">Kecualikan Pejabat Wilayah (Tawau, Sandakan &amp; Kota Kinabalu)</span>
+                </label>
+                <label class="report-check-label">
+                  <input type="checkbox" id="groups-only-declared" />
+                  <span data-i18n="groupsOnlyDeclaredLabel">Hanya kakitangan sudah mengisi deklarasi</span>
+                </label>
+              </div>
+              <div class="groups-actions">
+                <button type="button" id="btn-groups-reshuffle" class="btn btn-sm btn-outline" data-i18n="groupsReshuffleBtn">
+                  Jana Semula / Acak Seimbang
+                </button>
+                <button type="button" id="btn-groups-export-excel" class="btn btn-sm btn-outline" data-i18n="repExportExcelBtn">
+                  Eksport Excel (.xls)
+                </button>
+                <button type="button" id="btn-groups-download-html" class="btn btn-sm btn-outline" data-i18n="repDownloadHtmlBtn">
+                  Muat Turun Laporan (.html)
+                </button>
+                <button type="button" id="btn-groups-print" class="btn btn-sm btn-primary" data-i18n="repPrintPdfBtn">
+                  Cetak / Simpan PDF
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card table-card">
+            <div class="card-subhead">
+              <h3 data-i18n="groupsSummaryHeading">Ringkasan Keseimbangan 6 Kumpulan</h3>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table groups-summary-table">
+                <thead>
+                  <tr>
+                    <th data-i18n="thGroup">Kumpulan</th>
+                    <th data-i18n="thMembersCount">Jumlah Ahli</th>
+                    <th data-i18n="thMale">Lelaki</th>
+                    <th data-i18n="thFemale">Perempuan</th>
+                    <th data-i18n="thAvgAge">Purata Umur</th>
+                    <th data-i18n="thAgeRange">Julat Umur</th>
+                    <th data-i18n="thSihatShort">Sihat</th>
+                    <th data-i18n="thSakitShort">Sakit / Pemantauan</th>
+                    <th data-i18n="thPendingShort">Belum Isi</th>
+                  </tr>
+                </thead>
+                <tbody id="groups-summary-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="groups-cards-grid" class="groups-grid"></div>
         </div>
       </div>
     </section>
