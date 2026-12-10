@@ -803,3 +803,27 @@ test('ReportAnalytics.buildBalancedGroups membahagi kakitangan HQ kepada 6 kumpu
   assert.equal(filteredRes.groups[0].leaderId, 'l1');
   assert.equal(filteredRes.groups[1].leaderId, 'l2');
 });
+
+test('Cookie consent banner dan Penafian PDPA (Akta 709) wujud dalam HTML dan i18n BM/EN', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  assert.ok(html.includes('id="cookie-consent-banner"'));
+  assert.ok(html.includes('id="modal-pdpa-disclaimer"'));
+  assert.ok(html.includes('id="btn-open-pdpa"'));
+  assert.ok(html.includes('id="btn-open-cookie-prefs"'));
+
+  const origDoc = globalThis.document;
+  globalThis.document = { documentElement: {}, querySelectorAll: () => [], getElementById: () => null };
+  try {
+    AppI18n.setLanguage('ms');
+    assert.ok(AppI18n.t('pdpaModalTitle').includes('PDPA'));
+    assert.ok(AppI18n.t('cookieConsentTitle').includes('Kuki'));
+    AppI18n.setLanguage('en');
+    assert.ok(AppI18n.t('pdpaModalTitle').includes('PDPA'));
+    assert.ok(AppI18n.t('cookieConsentTitle').includes('Cookie'));
+  } finally {
+    AppI18n.setLanguage('ms');
+    globalThis.document = origDoc;
+  }
+});

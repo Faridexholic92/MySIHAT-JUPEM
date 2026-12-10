@@ -20,6 +20,7 @@
   var ADMIN_WHATSAPP_NUMBER = '60168681143';
   var GROUP_MOVES_STORAGE_KEY = 'mysihat_group_moves_v1';
   var GROUP_INCLUDE_NAMES_STORAGE_KEY = 'mysihat_group_include_names_v1';
+  var COOKIE_CONSENT_STORAGE_KEY = 'mysihat_cookie_consent_v1';
 
   function loadGroupIncludeNames() {
     try {
@@ -2318,6 +2319,62 @@
         if ($('groups-include-names')) $('groups-include-names').value = '';
         renderAdminGroupsTab();
         showToast(t('groupsCustomClearedToast'), 'success');
+      });
+    }
+
+    // Cookie consent & PDPA modal
+    function hasCookieConsent() {
+      try {
+        return Boolean(root.localStorage && root.localStorage.getItem(COOKIE_CONSENT_STORAGE_KEY));
+      } catch (e) {
+        return false;
+      }
+    }
+    function acceptCookieConsent(silent) {
+      try {
+        if (root.localStorage) {
+          root.localStorage.setItem(COOKIE_CONSENT_STORAGE_KEY, JSON.stringify({
+            essential: true,
+            pdpaAck: true,
+            acceptedAt: new Date().toISOString()
+          }));
+        }
+      } catch (e) {
+        // Ignore storage errors
+      }
+      var banner = $('cookie-consent-banner');
+      if (banner) banner.classList.add('hidden');
+      if (!silent) showToast(t('cookieAcceptedToast'), 'success');
+    }
+    var cookieBanner = $('cookie-consent-banner');
+    if (cookieBanner && !hasCookieConsent()) {
+      cookieBanner.classList.remove('hidden');
+    }
+    if ($('btn-cookie-accept')) {
+      $('btn-cookie-accept').addEventListener('click', function () {
+        acceptCookieConsent(false);
+      });
+    }
+    if ($('btn-cookie-read-pdpa')) {
+      $('btn-cookie-read-pdpa').addEventListener('click', function () {
+        openModal('modal-pdpa-disclaimer');
+      });
+    }
+    if ($('btn-open-pdpa')) {
+      $('btn-open-pdpa').addEventListener('click', function () {
+        openModal('modal-pdpa-disclaimer');
+      });
+    }
+    if ($('btn-open-cookie-prefs')) {
+      $('btn-open-cookie-prefs').addEventListener('click', function () {
+        if (cookieBanner) cookieBanner.classList.remove('hidden');
+      });
+    }
+    if ($('btn-pdpa-acknowledge')) {
+      $('btn-pdpa-acknowledge').addEventListener('click', function () {
+        acceptCookieConsent(true);
+        closeModal('modal-pdpa-disclaimer');
+        showToast(t('cookieAcceptedToast'), 'success');
       });
     }
     if ($('groups-cards-grid')) {
