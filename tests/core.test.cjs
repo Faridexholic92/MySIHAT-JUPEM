@@ -790,4 +790,16 @@ test('ReportAnalytics.buildBalancedGroups membahagi kakitangan HQ kepada 6 kumpu
   assert.ok(ledXml.includes('Ketua Kumpulan'));
   const ledHtml = ReportAnalytics.buildStandaloneGroupsHTML(ledRes, { cycleCode: '2026' });
   assert.ok(ledHtml.includes('Ketua: Ketua Satu'));
+
+  // Semak penapis senarai peserta tersuai (includeNames)
+  const filteredRes = ReportAnalytics.buildBalancedGroups(withLeaders, {
+    groupCount: 6,
+    excludeRegionalOffices: true,
+    includeNames: 'Ketua Satu\nSr Ketua Dua\nKakitangan HQ 01\nKakitangan HQ 02\nKakitangan HQ 03\nKakitangan HQ 04',
+    lang: 'ms'
+  });
+  assert.equal(filteredRes.hasCustomFilter, true);
+  assert.equal(filteredRes.totalMembers, 6);
+  assert.equal(filteredRes.groups[0].leaderId, 'l1');
+  assert.equal(filteredRes.groups[1].leaderId, 'l2');
 });

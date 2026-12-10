@@ -1113,10 +1113,56 @@
     var seed = parseInt(opts.seed, 10) || 0;
     var lang = opts.lang === 'en' ? 'en' : 'ms';
 
+    var rawInclude = opts.includeNames;
+    var includeLines = [];
+    if (Array.isArray(rawInclude)) {
+      includeLines = rawInclude.map(function (s) { return String(s || '').trim(); }).filter(Boolean);
+    } else if (typeof rawInclude === 'string' && rawInclude.trim()) {
+      includeLines = rawInclude.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
+    }
+
+    function normalizeNameKey(name) {
+      return String(name || '').toUpperCase().replace(/\s+/g, ' ').trim();
+    }
+    function stripHonorifics(norm) {
+      return norm.replace(/^(?:LSR|SR|DR\.?|TS\.?|IR\.?)\s+/i, '').trim();
+    }
+
+    var includeExactMap = {};
+    var includeNoTitleMap = {};
+    includeLines.forEach(function (line) {
+      var n = normalizeNameKey(line);
+      if (!n) return;
+      includeExactMap[n] = true;
+      var nt = stripHonorifics(n);
+      if (nt) includeNoTitleMap[nt] = true;
+    });
+    var hasCustomFilter = Object.keys(includeExactMap).length > 0;
+
+    function matchesIncludeList(r) {
+      if (!hasCustomFilter) return true;
+      var candidates = [
+        r.display_name,
+        r.profile && r.profile.full_name,
+        r.profile && r.profile.username
+      ];
+      for (var i = 0; i < candidates.length; i += 1) {
+        var n = normalizeNameKey(candidates[i]);
+        if (!n) continue;
+        if (includeExactMap[n] || includeNoTitleMap[stripHonorifics(n)]) return true;
+        if (n.indexOf(' @ ') !== -1) {
+          var base = n.split(' @ ')[0].trim();
+          if (includeExactMap[base] || includeNoTitleMap[stripHonorifics(base)]) return true;
+        }
+      }
+      return false;
+    }
+
     var allRecords = Array.isArray(records) ? records : [];
     var excludedRegionalCount = 0;
     var excludedInactiveCount = 0;
     var excludedUndeclaredCount = 0;
+    var excludedCustomListCount = 0;
 
     var eligible = allRecords.filter(function (r) {
       if (excludeInactive && r.profile && r.profile.is_active === false) {
@@ -1129,6 +1175,10 @@
       }
       if (onlyDeclared && !r.has_declared) {
         excludedUndeclaredCount += 1;
+        return false;
+      }
+      if (hasCustomFilter && !matchesIncludeList(r)) {
+        excludedCustomListCount += 1;
         return false;
       }
       return true;
@@ -1417,9 +1467,12 @@
       onlyDeclared: onlyDeclared,
       seed: seed,
       totalMembers: eligible.length,
+      hasCustomFilter: hasCustomFilter,
+      includeNamesCount: includeLines.length,
       excludedRegionalCount: excludedRegionalCount,
       excludedInactiveCount: excludedInactiveCount,
       excludedUndeclaredCount: excludedUndeclaredCount,
+      excludedCustomListCount: excludedCustomListCount,
       overallAvgAge: ageCountTotal > 0 ? Math.round(overallAvgAge * 10) / 10 : null,
       groups: groups
     };

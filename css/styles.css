@@ -2765,6 +2765,42 @@ body:has(#demo-banner:not(.hidden)):has(#announcement-ticker:not(.hidden)) .admi
   color: var(--text);
 }
 
+.groups-custom-filter {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+.groups-custom-filter summary {
+  cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--teal-dark);
+  user-select: none;
+}
+
+.groups-custom-filter-body {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.groups-names-textarea {
+  width: 100%;
+  font-family: inherit;
+  font-size: 0.82rem;
+  resize: vertical;
+  min-height: 92px;
+}
+
+.groups-custom-filter-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .groups-swap-arrow {
   font-weight: 800;
   color: var(--jupem-blue);

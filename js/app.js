@@ -19,6 +19,29 @@
   var DONUT_CIRCUMFERENCE = 276.46;
   var ADMIN_WHATSAPP_NUMBER = '60168681143';
   var GROUP_MOVES_STORAGE_KEY = 'mysihat_group_moves_v1';
+  var GROUP_INCLUDE_NAMES_STORAGE_KEY = 'mysihat_group_include_names_v1';
+
+  function loadGroupIncludeNames() {
+    try {
+      return (root.localStorage && root.localStorage.getItem(GROUP_INCLUDE_NAMES_STORAGE_KEY)) || '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function saveGroupIncludeNames(text) {
+    try {
+      if (root.localStorage) {
+        if (text && text.trim()) {
+          root.localStorage.setItem(GROUP_INCLUDE_NAMES_STORAGE_KEY, text);
+        } else {
+          root.localStorage.removeItem(GROUP_INCLUDE_NAMES_STORAGE_KEY);
+        }
+      }
+    } catch (e) {
+      // Ignore storage errors
+    }
+  }
 
   var state = {
     session: null,
@@ -38,7 +61,8 @@
     lastValidICDigits: '',
     detailModalUserId: null,
     groupSeed: 0,
-    groupManualMoves: loadGroupManualMoves()
+    groupManualMoves: loadGroupManualMoves(),
+    groupIncludeNamesText: loadGroupIncludeNames()
   };
 
   function loadGroupManualMoves() {
@@ -1607,6 +1631,7 @@
       groupCount: 6,
       excludeRegionalOffices: exclEl ? exclEl.checked : true,
       onlyDeclared: onlyDeclEl ? onlyDeclEl.checked : false,
+      includeNames: state.groupIncludeNamesText || '',
       seed: state.groupSeed || 0,
       manualMoves: state.groupManualMoves || {},
       lang: root.AppI18n.getLanguage()
@@ -1622,6 +1647,25 @@
 
     var res = getCurrentGroupsResult();
     if (!res) return;
+
+    var namesInput = $('groups-include-names');
+    if (namesInput && namesInput.value !== (state.groupIncludeNamesText || '')) {
+      namesInput.value = state.groupIncludeNamesText || '';
+    }
+    var clearNamesBtn = $('btn-groups-clear-names');
+    if (clearNamesBtn) {
+      clearNamesBtn.classList.toggle('hidden', !res.hasCustomFilter);
+    }
+    var filterStatusEl = $('groups-custom-filter-status');
+    if (filterStatusEl) {
+      filterStatusEl.textContent = res.hasCustomFilter
+        ? t('groupsCustomFilterStatus', {
+            matched: res.totalMembers,
+            requested: res.includeNamesCount,
+            excluded: res.excludedCustomListCount || 0
+          })
+        : '';
+    }
 
     if (badgeEl) {
       badgeEl.textContent = res.excludeRegional && res.excludedRegionalCount > 0
@@ -2244,6 +2288,31 @@
         saveGroupManualMoves(state.groupManualMoves);
         renderAdminGroupsTab();
         showToast(t('groupsReshuffledToast'), 'success');
+      });
+    }
+    if ($('btn-groups-apply-names')) {
+      $('btn-groups-apply-names').addEventListener('click', function () {
+        var ta = $('groups-include-names');
+        var val = ta ? ta.value : '';
+        state.groupIncludeNamesText = val;
+        saveGroupIncludeNames(val);
+        renderAdminGroupsTab();
+        var res = getCurrentGroupsResult();
+        showToast(
+          res && res.hasCustomFilter
+            ? t('groupsCustomAppliedToast', { matched: res.totalMembers })
+            : t('groupsCustomClearedToast'),
+          'success'
+        );
+      });
+    }
+    if ($('btn-groups-clear-names')) {
+      $('btn-groups-clear-names').addEventListener('click', function () {
+        state.groupIncludeNamesText = '';
+        saveGroupIncludeNames('');
+        if ($('groups-include-names')) $('groups-include-names').value = '';
+        renderAdminGroupsTab();
+        showToast(t('groupsCustomClearedToast'), 'success');
       });
     }
     if ($('groups-cards-grid')) {
