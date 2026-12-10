@@ -1175,11 +1175,40 @@
       return String(a.display_name || '').localeCompare(String(b.display_name || ''));
     });
 
+    function getMemberId(m) {
+      return (m && m.profile && (m.profile.id || m.profile.username)) || '';
+    }
+
+    function detectDefaultLeaders(list) {
+      var map = {};
+      var rules = [
+        { idx: 1, match: function (p, d) { return /pengarah ukur bahagian/i.test(p) && !/timbalan/i.test(p); } },
+        { idx: 2, match: function (p, d) { return /timbalan pengarah ukur bahagian/i.test(p); } },
+        { idx: 3, match: function (p, d) { return /pengarah ukur seksyen/i.test(p) && /penawanan data/i.test(d); } },
+        { idx: 4, match: function (p, d) { return /pengarah ukur seksyen/i.test(p) && /pangkalan data/i.test(d); } },
+        { idx: 5, match: function (p, d) { return /pengarah ukur seksyen/i.test(p) && /geospatial/i.test(d); } },
+        { idx: 6, match: function (p, d) { return /penolong pegawai tadbir/i.test(p) && /pentadbiran/i.test(d); } }
+      ];
+      rules.forEach(function (rule) {
+        var found = list.find(function (m) {
+          var pos = String(m.position || (m.profile && m.profile.position) || '').trim();
+          var dept = String(m.department || (m.profile && m.profile.department) || '').trim();
+          return rule.match(pos, dept);
+        });
+        if (found) {
+          map[rule.idx] = getMemberId(found);
+        }
+      });
+      return map;
+    }
+
     var groups = [];
     for (var gIdx = 0; gIdx < groupCount; gIdx += 1) {
       groups.push({
         index: gIdx + 1,
         name: (lang === 'en' ? 'Group ' : 'Kumpulan ') + (gIdx + 1),
+        leaderId: null,
+        leaderName: null,
         members: [],
         total: 0,
         male: 0,
@@ -1237,7 +1266,38 @@
       });
     }
 
+    var leaderMap = opts.useDefaultLeaders === false
+      ? {}
+      : (groupCount === 6 ? detectDefaultLeaders(sortedCandidates) : {});
+    if (opts.leaderOverrides && typeof opts.leaderOverrides === 'object') {
+      Object.keys(opts.leaderOverrides).forEach(function (k) {
+        var gi = parseInt(k, 10);
+        if (gi >= 1 && gi <= groupCount) {
+          leaderMap[gi] = opts.leaderOverrides[k];
+        }
+      });
+    }
+
+    var placedLeaderMemberIds = {};
+    Object.keys(leaderMap).forEach(function (k) {
+      var gi = parseInt(k, 10);
+      var targetLid = leaderMap[k];
+      if (!(gi >= 1 && gi <= groupCount) || !targetLid) return;
+      var found = sortedCandidates.find(function (m) {
+        return getMemberId(m) === targetLid || (m.profile && m.profile.username === targetLid);
+      });
+      if (found) {
+        var fid = getMemberId(found);
+        placedLeaderMemberIds[fid] = true;
+        groups[gi - 1].leaderId = fid;
+        groups[gi - 1].leaderName = found.display_name;
+        groups[gi - 1].members.push(found);
+        addMemberToGroupStats(groups[gi - 1], found);
+      }
+    });
+
     sortedCandidates.forEach(function (r) {
+      if (placedLeaderMemberIds[getMemberId(r)]) return;
       var cls = classifyHealthStatus(r);
       var ageVal = r.live_age !== null && r.live_age !== undefined && r.live_age !== '' ? Number(r.live_age) : NaN;
       var hasAge = Number.isFinite(ageVal);
@@ -1322,6 +1382,9 @@
 
         grp.avgAge = grp.knownAgeCount > 0 ? Math.round((grp.ageSum / grp.knownAgeCount) * 10) / 10 : null;
         grp.members.sort(function (a, b) {
+          var aLead = grp.leaderId && getMemberId(a) === grp.leaderId ? 0 : 1;
+          var bLead = grp.leaderId && getMemberId(b) === grp.leaderId ? 0 : 1;
+          if (aLead !== bLead) return aLead - bLead;
           return String(a.display_name || '').localeCompare(String(b.display_name || ''));
         });
       });
@@ -1430,17 +1493,20 @@
     });
 
     var memberHeaders = lang === 'en'
-      ? ['Group', 'No.', 'Full Name', 'Username', 'Division / Section', 'Position', 'Grade', 'Age', 'Gender', 'Health Status', 'Conditions', 'Other Conditions']
-      : ['Kumpulan', 'Bil.', 'Nama Penuh', 'ID Pengguna', 'Bahagian / Seksyen', 'Jawatan', 'Gred', 'Umur', 'Jantina', 'Status Kesihatan', 'Senarai Penyakit', 'Penyakit Lain'];
+      ? ['Group', 'No.', 'Role', 'Full Name', 'Username', 'Division / Section', 'Position', 'Grade', 'Age', 'Gender', 'Health Status', 'Conditions', 'Other Conditions']
+      : ['Kumpulan', 'Bil.', 'Peranan', 'Nama Penuh', 'ID Pengguna', 'Bahagian / Seksyen', 'Jawatan', 'Gred', 'Umur', 'Jantina', 'Status Kesihatan', 'Senarai Penyakit', 'Penyakit Lain'];
 
     var memberRows = [];
     groupResult.groups.forEach(function (g) {
       g.members.forEach(function (r, idx) {
         var d = r.declaration;
         var conds = (r.conditions || []).map(function (c) { return translateConditionFn(c); });
+        var isLeader = g.leaderId && ((r.profile && (r.profile.id === g.leaderId || r.profile.username === g.leaderId)));
+        var roleLabel = isLeader ? (lang === 'en' ? 'Leader' : 'Ketua Kumpulan') : (lang === 'en' ? 'Member' : 'Ahli');
         memberRows.push([
           g.name,
           idx + 1,
+          roleLabel,
           r.display_name,
           r.profile ? r.profile.username : '-',
           r.department || '-',
@@ -1505,19 +1571,26 @@
         var conds = (r.conditions || []).map(function (c) { return translateConditionFn(c); });
         if (d && d.other_conditions) conds.push(d.other_conditions);
         var ageGender = d && r.live_age !== null ? (r.live_age + ' / ' + translateGenderFn(r.gender)) : '-';
+        var isLeader = g.leaderId && ((r.profile && (r.profile.id === g.leaderId || r.profile.username === g.leaderId)));
+        var leaderTag = isLeader ? ' <span class="l-tag">' + (lang === 'en' ? 'Leader' : 'Ketua') + '</span>' : '';
         return (
           '<tr>' +
           '<td class="num">' + (idx + 1) + '</td>' +
-          '<td><strong>' + escapeHtml(r.display_name) + '</strong><div class="sub">' + escapeHtml(shortDepartmentLabel(r.department)) + '</div></td>' +
+          '<td><strong>' + escapeHtml(r.display_name) + '</strong>' + leaderTag + '<div class="sub">' + escapeHtml(shortDepartmentLabel(r.department)) + '</div></td>' +
           '<td>' + escapeHtml(ageGender) + '</td>' +
           '<td>' + escapeHtml(translateStatusFn(r.health_status)) + (conds.length > 0 ? '<div class="sub">' + escapeHtml(conds.join('; ')) + '</div>' : '') + '</td>' +
           '</tr>'
         );
       }).join('');
 
+      var leaderBanner = g.leaderName
+        ? '<div class="g-leader">' + (lang === 'en' ? 'Leader: ' : 'Ketua: ') + escapeHtml(g.leaderName) + '</div>'
+        : '';
+
       return (
         '<div class="g-card">' +
         '<div class="g-head"><span>' + escapeHtml(g.name) + ' (' + g.total + ')</span><span class="g-meta">L:' + g.male + ' · P:' + g.female + ' · ' + (g.avgAge !== null ? g.avgAge + ' thn' : '-') + ' · Sihat:' + g.healthy + ' · Sakit:' + g.sick + '</span></div>' +
+        leaderBanner +
         '<table class="report-table"><thead><tr><th class="num">#</th><th>' + escapeHtml(L.colStaffName) + '</th><th>' + escapeHtml(L.colAgeGender) + '</th><th>' + escapeHtml(L.colStatus) + '</th></tr></thead><tbody>' + membersHtml + '</tbody></table>' +
         '</div>'
       );
@@ -1542,6 +1615,8 @@
       '.g-card{border:1px solid #cbd5e1;border-radius:10px;overflow:hidden;break-inside:avoid}\n' +
       '.g-head{background:#005cb9;color:#fff;padding:9px 12px;font-weight:800;font-size:13px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}\n' +
       '.g-meta{font-size:11px;font-weight:600;opacity:.92}\n' +
+      '.g-leader{background:#fef3c7;color:#92400e;font-size:11.5px;font-weight:700;padding:5px 12px;border-bottom:1px solid #fde68a}\n' +
+      '.l-tag{display:inline-block;background:#fef3c7;color:#92400e;border:1px solid #f59e0b;border-radius:999px;padding:0 6px;font-size:10px;font-weight:800;margin-left:4px}\n' +
       '.sub{font-size:10.5px;color:#64748b}\n' +
       '@media(max-width:780px){.g-grid{grid-template-columns:1fr}body{padding:10px}.wrap{padding:14px}}\n' +
       '@media print{@page{size:A4 landscape;margin:10mm}body{background:#fff;padding:0}.wrap{padding:0;max-width:none}}\n' +

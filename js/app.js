@@ -1689,13 +1689,15 @@
           ? r.live_age + ' / ' + root.AppI18n.translateGender(r.gender)
           : '-';
         var memberId = (r.profile && r.profile.id) || (r.profile && r.profile.username) || '';
+        var isLeader = g.leaderId && (memberId === g.leaderId || (r.profile && r.profile.username === g.leaderId));
+        var leaderTag = isLeader ? ' <span class="badge-leader">' + escapeHtml(t('groupLeaderBadge')) + '</span>' : '';
         var moveOpts = res.groups.map(function (optGrp) {
           return '<option value="' + optGrp.index + '"' + (optGrp.index === g.index ? ' selected' : '') + '>K' + optGrp.index + '</option>';
         }).join('');
         return (
           '<tr>' +
           '<td class="num">' + (idx + 1) + '</td>' +
-          '<td><div class="cell-main">' + escapeHtml(r.display_name) + '</div><div class="cell-sub">' + escapeHtml(root.ReportAnalytics.shortDepartmentLabel(r.department)) + '</div></td>' +
+          '<td><div class="cell-main">' + escapeHtml(r.display_name) + leaderTag + '</div><div class="cell-sub">' + escapeHtml(root.ReportAnalytics.shortDepartmentLabel(r.department)) + '</div></td>' +
           '<td>' + escapeHtml(ageGender) + '</td>' +
           '<td>' + statusBadgeHTML(r.health_status) + (conds.length > 0 ? '<div class="cell-sub">' + escapeHtml(conds.join('; ')) + '</div>' : '') + '</td>' +
           '<td class="no-print"><select class="group-move-select" data-move-userid="' + escapeHtml(memberId) + '" aria-label="' + escapeHtml(r.display_name) + '">' + moveOpts + '</select></td>' +
@@ -1704,12 +1706,16 @@
       }).join('');
 
       var avgTxt = g.avgAge !== null ? g.avgAge + (res.lang === 'en' ? ' yrs' : ' thn') : '-';
+      var leaderBanner = g.leaderName
+        ? '<div class="group-card-leader">&#9733; ' + escapeHtml(t('groupLeaderPrefix')) + ' ' + escapeHtml(g.leaderName) + '</div>'
+        : '';
       return (
         '<div class="group-card group-accent-' + ((g.index - 1) % 6 + 1) + '">' +
         '<div class="group-card-head">' +
         '<span class="group-card-title">' + escapeHtml(g.name) + '</span>' +
         '<span class="group-card-count">' + g.total + (res.lang === 'en' ? ' staff' : ' orang') + '</span>' +
         '</div>' +
+        leaderBanner +
         '<div class="group-card-stats">' +
         '<span class="group-stat-pill">L: ' + g.male + ' · P: ' + g.female + '</span>' +
         '<span class="group-stat-pill">' + escapeHtml(t('thAvgAge')) + ': ' + escapeHtml(avgTxt) + '</span>' +

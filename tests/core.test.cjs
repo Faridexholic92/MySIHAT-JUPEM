@@ -766,4 +766,28 @@ test('ReportAnalytics.buildBalancedGroups membahagi kakitangan HQ kepada 6 kumpu
   assert.ok(swapped.groups[0].members.some((m) => m.profile.id === grp2First.profile.id));
   assert.equal(swapped.groups[0].total, res.groups[0].total);
   assert.equal(swapped.groups[1].total, res.groups[1].total);
+
+  // Semak auto-pengesanan 6 Ketua Kumpulan mengikut jawatan & seksyen
+  const withLeaders = dataset.concat([
+    { profile: { id: 'l1', username: 'l1', is_active: true }, display_name: 'Ketua Satu', department: 'Bahagian Pemetaan Topografi Sabah', position: 'Pengarah Ukur Bahagian', has_declared: true, live_age: 50, gender: 'Lelaki', health_status: 'Sihat', conditions: [], declaration: { id: 'ld1' } },
+    { profile: { id: 'l2', username: 'l2', is_active: true }, display_name: 'Ketua Dua', department: 'Bahagian Pemetaan Topografi Sabah', position: 'Timbalan Pengarah Ukur Bahagian', has_declared: true, live_age: 46, gender: 'Perempuan', health_status: 'Sihat', conditions: [], declaration: { id: 'ld2' } },
+    { profile: { id: 'l3', username: 'l3', is_active: true }, display_name: 'Ketua Tiga', department: 'Seksyen Penawanan Data', position: 'Pengarah Ukur Seksyen', has_declared: true, live_age: 50, gender: 'Perempuan', health_status: 'Sihat', conditions: [], declaration: { id: 'ld3' } },
+    { profile: { id: 'l4', username: 'l4', is_active: true }, display_name: 'Ketua Empat', department: 'Seksyen Pangkalan Data Topografi', position: 'Pengarah Ukur Seksyen', has_declared: true, live_age: 47, gender: 'Perempuan', health_status: 'Sihat', conditions: [], declaration: { id: 'ld4' } },
+    { profile: { id: 'l5', username: 'l5', is_active: true }, display_name: 'Ketua Lima', department: 'Seksyen Pengurusan Maklumat Geospatial', position: 'Pengarah Ukur Seksyen', has_declared: true, live_age: 53, gender: 'Lelaki', health_status: 'Sihat', conditions: [], declaration: { id: 'ld5' } },
+    { profile: { id: 'l6', username: 'l6', is_active: true }, display_name: 'Ketua Enam', department: 'Cawangan Pentadbiran Dan Kewangan', position: 'Penolong Pegawai Tadbir', has_declared: true, live_age: 43, gender: 'Lelaki', health_status: 'Sihat', conditions: [], declaration: { id: 'ld6' } }
+  ]);
+  const ledRes = ReportAnalytics.buildBalancedGroups(withLeaders, { groupCount: 6, excludeRegionalOffices: true, lang: 'ms' });
+  assert.equal(ledRes.groups[0].leaderId, 'l1');
+  assert.equal(ledRes.groups[1].leaderId, 'l2');
+  assert.equal(ledRes.groups[2].leaderId, 'l3');
+  assert.equal(ledRes.groups[3].leaderId, 'l4');
+  assert.equal(ledRes.groups[4].leaderId, 'l5');
+  assert.equal(ledRes.groups[5].leaderId, 'l6');
+  for (let gi = 0; gi < 6; gi += 1) {
+    assert.equal(ledRes.groups[gi].members[0].profile.id, 'l' + (gi + 1));
+  }
+  const ledXml = CSVExport.buildWorkbookXML(ReportAnalytics.buildGroupsExcelSheets(ledRes, { cycleCode: '2026' }));
+  assert.ok(ledXml.includes('Ketua Kumpulan'));
+  const ledHtml = ReportAnalytics.buildStandaloneGroupsHTML(ledRes, { cycleCode: '2026' });
+  assert.ok(ledHtml.includes('Ketua: Ketua Satu'));
 });

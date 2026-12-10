@@ -2837,6 +2837,28 @@ body:has(#demo-banner:not(.hidden)):has(#announcement-ticker:not(.hidden)) .admi
   background: rgba(255, 255, 255, 0.22);
 }
 
+.group-card-leader {
+  padding: 7px 14px;
+  background: #fef3c7;
+  color: #92400e;
+  border-bottom: 1px solid #fde68a;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.badge-leader {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #f59e0b;
+  font-size: 0.68rem;
+  font-weight: 800;
+  vertical-align: middle;
+}
+
 .group-card-stats {
   display: flex;
   flex-wrap: wrap;
