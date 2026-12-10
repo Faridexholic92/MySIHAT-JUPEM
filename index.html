@@ -31,7 +31,7 @@
   <meta name="twitter:description" content="Portal rasmi pengisytiharan dan pemantauan rekod kesihatan dalaman kakitangan JUPEM." />
   <meta name="twitter:image" content="https://mysihatjupem.dpdns.org/assets/icon-512.png?v=20261130a" />
 
-  <link rel="stylesheet" href="css/styles.css?v=20261210b" />
+  <link rel="stylesheet" href="css/styles.css?v=20261210c" />
   <script
     src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.min.js"
     integrity="sha384-7i/4BYWz4Mn+lJfg2HWfEPfZQ7tmFKF3CTSKlXBpxWjNlLjcg+T6smpHG4gLmU1u"
@@ -39,12 +39,12 @@
     defer
   ></script>
   <script src="js/config.js?v=20261130a" defer></script>
-  <script src="js/i18n.js?v=20261210b" defer></script>
+  <script src="js/i18n.js?v=20261210c" defer></script>
   <script src="js/ic-parser.js?v=20261130a" defer></script>
   <script src="js/csv-export.js?v=20261201a" defer></script>
-  <script src="js/report-analytics.js?v=20261210b" defer></script>
+  <script src="js/report-analytics.js?v=20261210c" defer></script>
   <script src="js/store.js?v=20261130a" defer></script>
-  <script src="js/app.js?v=20261210b" defer></script>
+  <script src="js/app.js?v=20261210c" defer></script>
 </head>
 <body>
 
@@ -998,6 +998,10 @@
                 <label class="report-check-label">
                   <input type="checkbox" id="groups-only-declared" />
                   <span data-i18n="groupsOnlyDeclaredLabel">Hanya kakitangan sudah mengisi deklarasi</span>
+                </label>
+                <label class="report-check-label">
+                  <input type="checkbox" id="groups-only-official-80" checked />
+                  <span data-i18n="groupsOnlyOfficial80Label">Hanya 80 peserta disahkan (kecualikan kakitangan tarik diri)</span>
                 </label>
               </div>
               <div class="groups-actions">

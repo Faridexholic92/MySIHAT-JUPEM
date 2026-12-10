@@ -1627,10 +1627,12 @@
     if (!root.ReportAnalytics) return null;
     var exclEl = $('groups-exclude-regional');
     var onlyDeclEl = $('groups-only-declared');
+    var official80El = $('groups-only-official-80');
     return root.ReportAnalytics.buildBalancedGroups(state.adminRecords, {
       groupCount: 6,
       excludeRegionalOffices: exclEl ? exclEl.checked : true,
       onlyDeclared: onlyDeclEl ? onlyDeclEl.checked : false,
+      onlyOfficial80: official80El ? official80El.checked : true,
       includeNames: state.groupIncludeNamesText || '',
       seed: state.groupSeed || 0,
       manualMoves: state.groupManualMoves || {},
@@ -2280,6 +2282,9 @@
     }
     if ($('groups-only-declared')) {
       $('groups-only-declared').addEventListener('change', renderAdminGroupsTab);
+    }
+    if ($('groups-only-official-80')) {
+      $('groups-only-official-80').addEventListener('change', renderAdminGroupsTab);
     }
     if ($('btn-groups-reshuffle')) {
       $('btn-groups-reshuffle').addEventListener('click', function () {

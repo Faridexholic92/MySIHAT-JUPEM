@@ -1110,8 +1110,32 @@
     var excludeRegional = opts.excludeRegionalOffices !== false;
     var excludeInactive = opts.excludeInactive !== false;
     var onlyDeclared = Boolean(opts.onlyDeclared);
+    var onlyOfficial80 = Boolean(opts.onlyOfficial80);
     var seed = parseInt(opts.seed, 10) || 0;
     var lang = opts.lang === 'en' ? 'en' : 'ms';
+
+    var OFFICIAL_80_HASHES = {
+      '1bc50a276c6b6965': 1, '23e59a5da27ec34b': 1, '3e5d3eec07936ca4': 1, 'ceb7dd3a6ce4eaa8': 1,
+      '5452ae67b0c62691': 1, '7108a84e5e987954': 1, 'a1e52227376c4d4f': 1, '079f93a26a11f1f0': 1,
+      '5bde131daf4cbd4f': 1, '6f382928617b36ac': 1, '94465b407f373f7c': 1, '14a922974bcd90bf': 1,
+      'cd94a19de433eb71': 1, 'd2dc872b057ff723': 1, '55a4778a08797ff4': 1, 'af1b985697143180': 1,
+      '5e17f03d7c5359c9': 1, 'a3240f13060ed09f': 1, '4001a5b9f8fe8edd': 1, 'aae81f22a5435650': 1,
+      '3c0da4d8d358e15e': 1, '3859352087a275ae': 1, 'db1fb48d11a79c65': 1, '3fd6adaa29502a7a': 1,
+      'ef565d039df0afd1': 1, '6ac9ae2b39121cff': 1, '39457a7a418e541a': 1, 'cc29b97a520662b4': 1,
+      '5d0d6457f819e653': 1, 'fab0b30dcebfa7cf': 1, '7d2b0c7f0e73417d': 1, '357e9eb215f8e26a': 1,
+      'c5cec8a1b05b401d': 1, '6527697d959354a3': 1, '4752bc0c520e3c82': 1, '47e4bd63ca233337': 1,
+      'd0401ba18858d307': 1, 'c9f0d052cda23f2c': 1, '7db9c9a263f4db4a': 1, '71705d03152c861f': 1,
+      '0ac6a81e90d040de': 1, '29682cd0f2587682': 1, '71f82d1c0f709d16': 1, 'c678203a4a744f7a': 1,
+      'e8984a5efc4aed06': 1, '8fee9550bfdfc6de': 1, '450e19e5d1ddd0b5': 1, '372eb8369ed3ba34': 1,
+      '156d533e15de9592': 1, 'eef764d47251bbc8': 1, '178239a581ba0201': 1, '6c088dd6c9d0c024': 1,
+      'c4d712e9f83f0a19': 1, '62453c6d61372009': 1, '12021222b5bbe978': 1, 'dfe39d7047315cec': 1,
+      '545f8479a447a3bb': 1, 'f32ba8d774f03e85': 1, 'e4fd7add35893a13': 1, '80b562758a7ce4dd': 1,
+      'f399938416fc9f0e': 1, '81e01ee97369472d': 1, '82199589eb5b6149': 1, 'a0d32a43f9389271': 1,
+      '19ff842c07b6d55a': 1, 'fa58594f1a8d4a5f': 1, '8d26d4f37572ff2d': 1, 'b70dbed62dcff1a8': 1,
+      'e29dad81102d7391': 1, '3931c37d4b50d60b': 1, '487ba075279eabbb': 1, '4d2368d4e929a258': 1,
+      '749b182dadbd14cf': 1, 'bed5b8f8ff85649c': 1, '40872938a85a50b0': 1, '0e4fce074d3c4a6f': 1,
+      'd6cc7860ae8c9b20': 1, '7e2add89d4a775e3': 1, '9b5aa2aa1b0212ca': 1, '746b64382e13c390': 1
+    };
 
     var rawInclude = opts.includeNames;
     var includeLines = [];
@@ -1126,6 +1150,27 @@
     }
     function stripHonorifics(norm) {
       return norm.replace(/^(?:LSR|SR|DR\.?|TS\.?|IR\.?)\s+/i, '').trim();
+    }
+    function hashPersonToken(name) {
+      var clean = stripHonorifics(normalizeNameKey(name));
+      clean = stripHonorifics(clean);
+      var s = 'JUPEM_SBH_80|' + clean;
+      var h1 = 2166136261;
+      var h2 = 5381;
+      for (var i = 0; i < s.length; i += 1) {
+        var c = s.charCodeAt(i);
+        h1 ^= c;
+        h1 = Math.imul(h1, 16777619);
+        h2 = (Math.imul(h2, 33) ^ c) >>> 0;
+      }
+      return (h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0');
+    }
+    function matchesOfficial80(r) {
+      var candidates = [r.display_name, r.profile && r.profile.full_name];
+      for (var i = 0; i < candidates.length; i += 1) {
+        if (candidates[i] && OFFICIAL_80_HASHES[hashPersonToken(candidates[i])]) return true;
+      }
+      return false;
     }
 
     var includeExactMap = {};
@@ -1178,6 +1223,10 @@
         return false;
       }
       if (hasCustomFilter && !matchesIncludeList(r)) {
+        excludedCustomListCount += 1;
+        return false;
+      }
+      if (!hasCustomFilter && onlyOfficial80 && !matchesOfficial80(r)) {
         excludedCustomListCount += 1;
         return false;
       }
@@ -1468,6 +1517,7 @@
       seed: seed,
       totalMembers: eligible.length,
       hasCustomFilter: hasCustomFilter,
+      onlyOfficial80: !hasCustomFilter && onlyOfficial80,
       includeNamesCount: includeLines.length,
       excludedRegionalCount: excludedRegionalCount,
       excludedInactiveCount: excludedInactiveCount,
